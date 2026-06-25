@@ -115,6 +115,15 @@ static volatile pulse_mode_t pulse_mode = MODE_SINGLE;
 #define BREATHE_MS       4000.0f
 #define BREATHE_AMP        0.60f
 
+/* ---------- Status-Anzeige (Verbindungs-Lifecycle) ---------- */
+#define CHECK_MS       1200   /* gruener Haken nach Connect        */
+#define CHECK_DRAW_MS   600   /* Zeichendauer des Hakens           */
+#define X_MS           2000   /* rotes X nach Disconnect           */
+#define SPINNER_MS    15000   /* gelber Such-Spinner, danach X+Default */
+#define XFAIL_BLINKS      3   /* Scan erfolglos: X blinkt so oft   */
+#define XFAIL_BLINK_MS  800   /* ein Blink-Zyklus (an+aus), langsam */
+#define XFAIL_MS  (XFAIL_BLINKS * XFAIL_BLINK_MS) /* X "erfolglos" gesamt */
+
 static led_strip_handle_t strip;
 
 /* Grid-Koordinaten (col,row) je Strip-Index. Mitte = (4,3).
@@ -146,11 +155,14 @@ static float g_maxdist;     /* groesster Abstand zur Mitte (fuer Ripple) */
 static float g_maxrow;      /* unterste Reihe (fuer Fill)                */
 static bool  px_rim[STRIP_NUM_PIXELS];   /* true = aeusserer Rand des Herzens */
 static float px_angle[STRIP_NUM_PIXELS]; /* Winkel zur Mitte (fuer Farbrad)   */
+static bool  px_is_x[STRIP_NUM_PIXELS];  /* true = Pixel gehoert zum X-Kreuz   */
 
 /* ---------- Geteilter Zustand (BLE-Host-Task -> Pulse-Task) ---------- */
 static volatile uint16_t target_period_ms = DEFAULT_PERIOD_MS;
 static volatile int64_t  last_data_ms;
 static volatile bool     have_link;
+static volatile int64_t  t_connected_ms = -1;     /* Zeitpunkt erfolgreiches Subscribe */
+static volatile int64_t  t_disconnected_ms = -1;  /* Zeitpunkt Verbindungsverlust       */
 
 /* ---------- BLE-Laufzeitzustand ---------- */
 static uint8_t  own_addr_type;
@@ -289,6 +301,7 @@ static int on_disc_dsc(uint16_t conn_handle, const struct ble_gatt_error *error,
 					     &en, sizeof(en), NULL, NULL);
 			ESP_LOGI(TAG, "HRS abonniert - Herz laeuft");
 			have_link = true;
+			t_connected_ms = now_ms();
 			last_data_ms = now_ms();
 		} else {
 			ESP_LOGW(TAG, "Kein CCCD gefunden");
@@ -419,6 +432,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
 	case BLE_GAP_EVENT_DISCONNECT:
 		ESP_LOGI(TAG, "Getrennt (0x%x) - scanne neu", event->disconnect.reason);
 		have_link = false;
+		t_disconnected_ms = now_ms();
 		start_scan();
 		return 0;
 
@@ -480,6 +494,13 @@ static void geometry_init(void)
 	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
 		float n = (maxd > 0.0f) ? (px_dist[i] / maxd) : 0.0f;
 		px_falloff[i] = 1.0f - GRAD_STRENGTH * n;
+	}
+
+	/* X-Kreuz: zwei Diagonalen durch U15 (Mitte), per U-Nummer vorgegeben.
+	 *   '\' U1,7,15,23,30   '/' U4,9,15,21,26   -> 0-basierte Indizes (U-1) */
+	static const uint8_t x_idx[] = { 0, 6, 14, 22, 29, 3, 8, 20, 25 };
+	for (size_t k = 0; k < sizeof(x_idx); k++) {
+		px_is_x[x_idx[k]] = true;
 	}
 
 	/* Rand-Erkennung: Belegungsraster aufbauen, dann ist ein Pixel "innen"
@@ -755,6 +776,92 @@ static void render_strobe(bool new_beat)
 	}
 }
 
+/* ============ Status-Anzeigen (Verbindungs-Lifecycle) ============ */
+
+/* Default ohne Daten: sanftes rotes Atmen (auch ohne Gurt nutzbar) */
+static void render_breathe(int64_t now)
+{
+	float ph = (float)(now % (int64_t)BREATHE_MS) / BREATHE_MS;
+	float b = (1.0f - cosf(ph * 2.0f * 3.14159265f)) * 0.5f * BREATHE_AMP;
+	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
+		set_rgb(i, b * px_falloff[i], 0.0f, 0.0f);
+	}
+}
+
+/* Rotes X quer ueber das Herz, Helligkeit k (0..1).
+ * Nur die per px_is_x markierten Diagonal-Pixel leuchten — alles andere hart
+ * aus, sonst wird das X auf der kleinen Matrix zum roten Klecks. */
+static void draw_x(float k)
+{
+	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
+		set_rgb(i, px_is_x[i] ? k : 0.0f, 0.0f, 0.0f);
+	}
+}
+
+/* ERROR / Verbindung verloren: rotes X, ~1 Hz Dauerblinken */
+static void render_x(int64_t now)
+{
+	draw_x((((now / 500) % 2) == 0) ? 1.0f : 0.12f);
+}
+
+/* Scan erfolglos: rotes X blinkt genau XFAIL_BLINKS-mal, dann Default */
+static void render_x_fail(int64_t elapsed)
+{
+	draw_x(((elapsed % XFAIL_BLINK_MS) < (XFAIL_BLINK_MS / 2)) ? 1.0f : 0.0f);
+}
+
+/* Verbinde…: gelber Spinner rotiert um die Mitte */
+static void render_spinner(int64_t now)
+{
+	float theta = (float)now * 0.005f;
+	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
+		float behind = fmodf(theta - px_angle[i], 2.0f * 3.14159265f);
+		if (behind < 0.0f) {
+			behind += 2.0f * 3.14159265f;
+		}
+		float v = expf(-behind / 0.9f);     /* hell an der Spitze, Schweif hinterher */
+		set_rgb(i, v, v * 0.7f, 0.0f);      /* gelb/amber */
+	}
+}
+
+/* Verbunden: animierter gruener Haken, wird ueber CHECK_DRAW_MS "gezeichnet" */
+static void render_check(int64_t elapsed)
+{
+	const float Ax = 2.0f, Ay = 3.2f;   /* Start (links)            */
+	const float Bx = 3.3f, By = 4.3f;   /* Knick (unten)            */
+	const float Cx = 6.0f, Cy = 1.2f;   /* Ende (oben rechts)       */
+	float p = (float)elapsed / (float)CHECK_DRAW_MS;
+	if (p > 1.0f) {
+		p = 1.0f;
+	}
+	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
+		float best = 0.0f;
+		for (int k = 0; k <= 24; k++) {
+			float s = (float)k / 24.0f;
+			if (s > p) {
+				break;
+			}
+			float cx, cy;
+			if (s < 0.38f) {            /* kurzer Abstrich A->B */
+				float u = s / 0.38f;
+				cx = Ax + (Bx - Ax) * u;
+				cy = Ay + (By - Ay) * u;
+			} else {                    /* langer Aufstrich B->C */
+				float u = (s - 0.38f) / 0.62f;
+				cx = Bx + (Cx - Bx) * u;
+				cy = By + (Cy - By) * u;
+			}
+			float dx = cx - (float)cell_col[i];
+			float dy = cy - (float)cell_row[i];
+			float g = expf(-(dx * dx + dy * dy) / (2.0f * 0.7f * 0.7f));
+			if (g > best) {
+				best = g;
+			}
+		}
+		set_rgb(i, 0.0f, best, best * 0.10f);   /* gruen */
+	}
+}
+
 /* ---------- Pulse-Task: rendert den Strang ---------- */
 static void pulse_task(void *arg)
 {
@@ -766,6 +873,7 @@ static void pulse_task(void *arg)
 	float   phase  = 0.0f;
 	int64_t last_frame = now_ms();
 	int64_t last_cycle = now_ms();
+	int64_t t_boot     = now_ms();
 
 	while (1) {
 		int64_t now = now_ms();
@@ -782,20 +890,30 @@ static void pulse_task(void *arg)
 
 		bool data = have_link && ((now - last_data_ms) < DATA_TIMEOUT_MS);
 
+		/* Schlag-Phase laeuft mit, solange Daten kommen (Timing bleibt kohaerent) */
+		bool new_beat = false;
 		if (data) {
 			phase += dt;
-			bool new_beat = false;
 			if (phase >= period) {
 				phase -= period;
 				period = (float)target_period_ms;
 				new_beat = true;
 			}
-			switch (pulse_mode) {
-			case MODE_RIPPLE:  render_ripple(phase, period); break;
-			case MODE_FILL:    render_fill(phase, period);   break;
-			case MODE_SPARKLE: render_sparkle(new_beat);     break;
-			case MODE_COMET:   render_comet(phase, period);  break;
-			case MODE_EMBER:   render_ember(phase, now);     break;
+		}
+
+		/* ---- Status-Overlays haben Vorrang vor den Effekten ---- */
+		if (have_link && t_connected_ms >= 0 && (now - t_connected_ms) < CHECK_MS) {
+			render_check(now - t_connected_ms);                    /* gruener Haken */
+		} else if (!have_link && t_disconnected_ms >= 0 &&
+			   (now - t_disconnected_ms) < X_MS) {
+			render_x(now);                                         /* rotes X */
+		} else if (data) {
+			switch (pulse_mode) {                                  /* normale Effekte */
+			case MODE_RIPPLE:     render_ripple(phase, period);    break;
+			case MODE_FILL:       render_fill(phase, period);      break;
+			case MODE_SPARKLE:    render_sparkle(new_beat);        break;
+			case MODE_COMET:      render_comet(phase, period);     break;
+			case MODE_EMBER:      render_ember(phase, now);        break;
 			case MODE_RING:       render_ring(phase);              break;
 			case MODE_OUTLINE:    render_outline(phase);           break;
 			case MODE_ZELDA:      render_zelda(phase);             break;
@@ -806,14 +924,18 @@ static void pulse_task(void *arg)
 			case MODE_STROBE:     render_strobe(new_beat);         break;
 			case MODE_SINGLE:
 			case MODE_LUBDUB:
-			default:           render_pulse(phase);          break;
+			default:              render_pulse(phase);             break;
 			}
 		} else {
-			/* kein H10 / Dropout -> sanftes Atmen (rot) */
-			float ph = (float)(now % (int64_t)BREATHE_MS) / BREATHE_MS;
-			float b = (1.0f - cosf(ph * 2.0f * 3.14159265f)) * 0.5f * BREATHE_AMP;
-			for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
-				set_rgb(i, b * px_falloff[i], 0.0f, 0.0f);
+			/* keine Daten: Spinner -> X (3x, "erfolglos") -> Default-Atmen */
+			int64_t anchor = (t_disconnected_ms >= 0) ? t_disconnected_ms : t_boot;
+			int64_t since = now - anchor;
+			if (since < SPINNER_MS) {
+				render_spinner(now);                          /* gelb, "verbinde…" */
+			} else if (since < SPINNER_MS + XFAIL_MS) {
+				render_x_fail(since - SPINNER_MS);            /* rotes X, 3x blinken */
+			} else {
+				render_breathe(now);                          /* Default */
 			}
 		}
 
