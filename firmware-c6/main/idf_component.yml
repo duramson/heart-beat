@@ -1,0 +1,5 @@
+## Verwaltete Komponenten (werden bei 'idf.py build' automatisch geladen)
+dependencies:
+  espressif/led_strip: "^2.5.5"
+  idf:
+    version: ">=5.1"

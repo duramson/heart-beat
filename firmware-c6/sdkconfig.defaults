@@ -1,0 +1,17 @@
+# --- Bluetooth LE: NimBLE als Central/Observer ---
+CONFIG_BT_ENABLED=y
+CONFIG_BT_NIMBLE_ENABLED=y
+CONFIG_BT_NIMBLE_ROLE_CENTRAL=y
+CONFIG_BT_NIMBLE_ROLE_OBSERVER=y
+CONFIG_BT_NIMBLE_ROLE_PERIPHERAL=n
+CONFIG_BT_NIMBLE_ROLE_BROADCASTER=n
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
+
+# Etwas groesserer Main-Stack (Pulse-Engine nutzt Floats/expf)
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
+
+# --- BLE-Stabilitaet: kein WLAN/Coex, BLE bekommt das ganze Funkmodul ---
+# (Coex klaut BLE sonst Funkzeit -> 0x3e-Verbindungsabbrueche zum H10.)
+# WLAN spaeter fuers Webinterface gezielt wieder rein.
+CONFIG_ESP_COEX_SW_COEXIST_ENABLE=n
+CONFIG_ESP_WIFI_ENABLED=n

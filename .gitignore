@@ -1,0 +1,15 @@
+# ESP-IDF build output (wird neu generiert)
+firmware-c6/build/
+firmware-c6/sdkconfig
+firmware-c6/sdkconfig.old
+firmware-c6/managed_components/
+
+# nRF/Zephyr Legacy-Build
+build/
+
+# OS / Editor
+.DS_Store
+*.swp
+*.swo
+
+# dependencies.lock wird bewusst NICHT ignoriert -> reproduzierbare Builds
