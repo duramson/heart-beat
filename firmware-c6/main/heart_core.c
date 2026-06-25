@@ -61,9 +61,7 @@
 	X(RIPPLE,     "Ripple",     render_ripple)     /* Ring vom Kern nach aussen    */ \
 	X(FILL,       "Fill",       render_fill)       /* fuellt sich von unten        */ \
 	X(RING,       "Ring",       render_ring)       /* nur der aeussere Rand        */ \
-	X(OUTLINE,    "Flacker",    render_outline)    /* rotes Herz, flackert         */ \
-	X(ZELDA,      "Zelda",      render_zelda)      /* halbes Herz (Zelda-Leben)    */ \
-	X(RAINBOW,    "Rainbow",    render_rainbow)    /* scrollender Regenbogen       */ \
+	X(RAINBOW,    "Rainbow",    render_rainbow)     /* scrollender Regenbogen       */ \
 	X(PLASMA,     "Plasma",     render_plasma)     /* Farb-Plasma                  */ \
 	X(CONCENTRIC, "Concentric", render_concentric) /* konzentrische Ringe          */ \
 	X(FREAKY,     "Freaky",     render_freaky)     /* Ripple in freaky Regenbogen  */ \
@@ -220,16 +218,6 @@ static inline float beat_env(float phase)
 	return envelope_p(phase, &mode_params[MODE_SINGLE]);
 }
 
-/* Weinrot-Schattierung: Mitte sattes Rot, Rand dunkles Bordeaux (Blaustich
- * statt einfach nur dunkler -> wirkt "schattiert" statt ausgegraut).
- * b = Grundhelligkeit (0..1), s = Schatten (1 = Mitte/hell .. 0 = Rand/tief). */
-static inline void set_wine(int i, float b, float s)
-{
-	set_rgb(i, b * (0.45f + 0.55f * s),   /* hell: sattes Rot, tief: gedaempft */
-	           b * (0.05f * s),           /* Gruen nur in der Mitte (Waerme)   */
-	           b * (0.10f * (1.0f - s))); /* Blau steigt nach aussen -> Wein   */
-}
-
 /* ---------- LED-Geometrie vorrechnen ---------- */
 static void geometry_init(void)
 {
@@ -363,40 +351,6 @@ static void render_ring(const render_ctx_t *c)
 			set_rgb(i, e, e * WARM_TINT, 0.0f);
 		} else {
 			set_rgb(i, 0.0f, 0.0f, 0.0f);
-		}
-	}
-}
-
-/* OUTLINE: kein Rand mehr -- nur das ganze Herz rot, das flackert. Der Schlag
- * setzt die Grundhelligkeit, ein Sinus-Flackern legt sich unruhig darueber. */
-static void render_outline(const render_ctx_t *c)
-{
-	float e = beat_env(c->phase);
-	float t = (float)c->now * 0.001f;
-	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
-		float flick = 0.70f + 0.30f * sinf(t * 6.0f + i * 1.7f)
-		                    + 0.15f * sinf(t * 13.0f + i * 0.9f);
-		if (flick < 0.0f) flick = 0.0f;
-		if (flick > 1.0f) flick = 1.0f;
-		set_wine(i, (0.18f + e * 0.82f) * flick, px_falloff[i]);  /* rot, weinrot schattiert */
-	}
-}
-
-/* ZELDA: ganze Herzkontur WEISS (ohne Schwarzlicht waere ein dunkler Umriss
- * unsichtbar), linke Haelfte innen weinrot gefuellt + schlaegt, rechte Haelfte
- * innen leer -- wie ein halbes Leben in Zelda. */
-static void render_zelda(const render_ctx_t *c)
-{
-	float e = beat_env(c->phase);
-	float w = 0.55f + e * 0.30f;                  /* kompletter weisser Rand, atmet */
-	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
-		if (px_rim[i]) {
-			set_rgb(i, w, w, w);                  /* ganze Kontur weiss */
-		} else if ((float)cell_col[i] <= CENTER_COL) {
-			float v = 0.25f + e * 0.75f;          /* gefuellte (linke) Haelfte */
-			set_wine(i, v, px_falloff[i]);        /* weinrot schattiert */
-		} else {
-			set_rgb(i, 0.0f, 0.0f, 0.0f);         /* leere (rechte) Haelfte */
 		}
 	}
 }
