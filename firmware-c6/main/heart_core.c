@@ -7,7 +7,8 @@
  * kommen ausschliesslich ueber heart_input_t herein. Dadurch laeuft exakt
  * dieselbe Optik auf ESP-IDF und (spaeter) nRF52840/Zephyr.
  *
- * Neuen Modus hinzufuegen: Enum-Eintrag + render_*-Funktion + Zeile in modes[].
+ * Neuen Modus hinzufuegen: render_*-Funktion schreiben + eine Zeile in
+ * MODE_LIST (erzeugt Enum + Tabelle in einem). Entfernen = die Zeile raus.
  */
 #include <math.h>
 #include <stddef.h>
@@ -23,7 +24,7 @@
 
 /* Auto-Cycle: zum Testen alle 30 s den Modus wechseln (spaeter Web-Portal). */
 #define AUTOCYCLE      1
-#define AUTOCYCLE_MS   30000
+#define AUTOCYCLE_MS   10000
 
 /* ---------- Status-Anzeige (Verbindungs-Lifecycle) ---------- */
 #define CHECK_MS       1200   /* gruener Haken nach Connect        */
@@ -45,27 +46,33 @@
 
 #define PI_F          3.14159265f
 #define TWO_PI_F      (2.0f * PI_F)
-#define RAD2DEG          57.2958f  /* 180/pi: Bogenmass -> Grad */
 
 /* ---------- Puls-Modi: Hüllkurven-Parameter (ms / Amplitude) ----------
  * Kleinere tau = schnellerer Abfall = schaerferer, kuerzerer Schlag, damit
  * bei hohem Puls eine klare Dunkelpause bleibt (statt "Dauerlicht").       */
+/* ---------- Modus-Registry: EINE Quelle fuer Enum + Tabelle ----------
+ * X(ENUM-Suffix, Anzeige-Name fuers Web-Portal, Render-Funktion).
+ * Hieraus werden weiter unten BEIDE erzeugt: das pulse_mode_t-Enum und die
+ * modes[]-Tabelle. Einen Modus rein/raus = nur HIER eine Zeile (zusaetzlich
+ * existiert die render_*-Funktion separat). Reihenfolge = Auto-Cycle-Folge. */
+#define MODE_LIST(X) \
+	X(SINGLE,     "Single",     render_pulse)      /* einzelner weicher Schlag    */ \
+	X(LUBDUB,     "Lub-Dub",    render_pulse)      /* klassischer Doppelschlag     */ \
+	X(RIPPLE,     "Ripple",     render_ripple)     /* Ring vom Kern nach aussen    */ \
+	X(FILL,       "Fill",       render_fill)       /* fuellt sich von unten        */ \
+	X(RING,       "Ring",       render_ring)       /* nur der aeussere Rand        */ \
+	X(OUTLINE,    "Flacker",    render_outline)    /* rotes Herz, flackert         */ \
+	X(ZELDA,      "Zelda",      render_zelda)      /* halbes Herz (Zelda-Leben)    */ \
+	X(RAINBOW,    "Rainbow",    render_rainbow)    /* scrollender Regenbogen       */ \
+	X(PLASMA,     "Plasma",     render_plasma)     /* Farb-Plasma                  */ \
+	X(CONCENTRIC, "Concentric", render_concentric) /* konzentrische Ringe          */ \
+	X(FREAKY,     "Freaky",     render_freaky)     /* Ripple in freaky Regenbogen  */ \
+	X(STROBE,     "Strobe",     render_strobe)     /* Techno-Strobe                */
+
 typedef enum {
-	MODE_SINGLE = 0,  /* ein einzelner, weicher Schlag (kein Dub)  */
-	MODE_LUBDUB,      /* klassischer Lub-dub Doppelschlag           */
-	MODE_RIPPLE,      /* heller Ring laeuft vom Kern nach aussen    */
-	MODE_FILL,        /* Herz fuellt sich pro Schlag von unten      */
-	MODE_SPARKLE,     /* zufaellige warme Funken auf jeden Schlag   */
-	MODE_COMET,       /* Punkt rast pro Schlag U1->U34 mit Schweif  */
-	MODE_EMBER,       /* ruhiges Glimmen, flammt im Takt auf        */
-	MODE_RING,        /* nur der aeussere Rand schlaegt             */
-	MODE_OUTLINE,     /* Rand weiss, Herz innen rot                 */
-	MODE_ZELDA,       /* halbes Herz rot (Zelda-Leben)              */
-	MODE_RAINBOW,     /* scrollender Regenbogen, pulst im Takt      */
-	MODE_PLASMA,      /* psychedelisches Farb-Plasma                */
-	MODE_CONCENTRIC,  /* konzentrische Regenbogen-Ringe            */
-	MODE_SPIN,        /* rotierendes Farbrad um die Mitte           */
-	MODE_STROBE,      /* Techno-Strobe: jeder Schlag neue Farbe     */
+	#define X(id, name, fn) MODE_##id,
+	MODE_LIST(X)
+	#undef X
 	MODE_COUNT
 } pulse_mode_t;
 
@@ -304,6 +311,27 @@ static void render_ripple(const render_ctx_t *c)
 	}
 }
 
+/* FREAKY: Ripple auf Acid -- die Schlag-Welle vom Kern (wie RIPPLE) wird in
+ * einen wandernden Regenbogen getaucht, darunter kriechen stehende Dauerwellen
+ * nach innen, obendrauf schiesst pro Schlag ein weiss-heisser Kamm raus. */
+static void render_freaky(const render_ctx_t *c)
+{
+	float f = (c->period > 0.0f) ? c->phase / c->period : 0.0f;
+	float radius = f * (g_maxdist + 1.2f);
+	float t = (float)c->now * 0.18f;                       /* Regenbogen-Scroll */
+	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
+		float d = px_dist[i];
+		float ring  = gauss(d - radius, 0.9f);            /* expandierende Schlag-Welle */
+		float crest = ring * ring;                        /* heller Wellenkamm          */
+		float waves = 0.5f + 0.5f * sinf(d * 2.4f - t * 0.6f);  /* Dauerwellen nach innen */
+		float v = (0.22f + 0.55f * waves + ring) * px_falloff[i];
+		float hue = d * 48.0f - t + crest * 140.0f;       /* Hue aus Abstand+Zeit, Kamm kippt um */
+		float r, g, b;
+		hsv2rgb(hue, 1.0f, v, &r, &g, &b);
+		set_rgb(i, r + crest, g + crest, b + crest);      /* weiss-heisser Kamm obendrauf */
+	}
+}
+
 /* FILL: Herz fuellt sich pro Schlag von unten nach oben, Farbverlauf */
 static void render_fill(const render_ctx_t *c)
 {
@@ -326,55 +354,6 @@ static void render_fill(const render_ctx_t *c)
 	}
 }
 
-/* SPARKLE: zufaellige warme Funken auf jeden Schlag, ueber dunkelrotem Grund */
-static void render_sparkle(const render_ctx_t *c)
-{
-	static float spark[STRIP_NUM_PIXELS];
-	if (c->new_beat) {
-		int count = 6 + (fx_rand() % 6);
-		for (int k = 0; k < count; k++) {
-			spark[fx_rand() % STRIP_NUM_PIXELS] = 1.0f;
-		}
-	}
-	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
-		spark[i] *= 0.93f;
-		float s = spark[i];
-		set_rgb(i, 0.05f + s, s * 0.8f, s * 0.5f);
-	}
-}
-
-/* COMET: heller Punkt rast pro Schlag einmal U1->U34 mit Schweif */
-static void render_comet(const render_ctx_t *c)
-{
-	float f = (c->period > 0.0f) ? c->phase / c->period : 0.0f;
-	float pos = f * (float)(STRIP_NUM_PIXELS - 1);
-	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
-		float d = pos - (float)i;
-		float e = (d >= 0.0f) ? gauss(d, 3.0f)    /* Schweif hinterher */
-		                      : gauss(d, 0.6f);   /* scharfe Spitze    */
-		float head = gauss(d, 0.8f);
-		float r, g, b;
-		hsv2rgb(18.0f, 1.0f, e, &r, &g, &b);               /* orange-roter Schweif */
-		set_rgb(i, r + head, g + head * 0.9f, b + head * 0.7f); /* weisser Kopf */
-	}
-}
-
-/* EMBER: ruhiges Glimmen mit Flackern, flammt im Takt auf */
-static void render_ember(const render_ctx_t *c)
-{
-	float flare = beat_env(c->phase);
-	float t = (float)c->now * 0.001f;
-	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
-		float flick = 0.6f + 0.4f * sinf(t * 2.3f + i * 1.7f)
-		                   + 0.2f * sinf(t * 5.1f + i * 0.9f);
-		if (flick < 0.0f) flick = 0.0f;
-		if (flick > 1.0f) flick = 1.0f;
-		float e = 0.12f * flick + flare * 0.8f * px_falloff[i];
-		float hue = 8.0f + e * 22.0f;       /* tiefrot -> orange im Peak */
-		set_hsv(i, hue, 1.0f, e);
-	}
-}
-
 /* RING: nur der aeussere Rand schlaegt (rot), innen dunkel */
 static void render_ring(const render_ctx_t *c)
 {
@@ -388,35 +367,36 @@ static void render_ring(const render_ctx_t *c)
 	}
 }
 
-/* OUTLINE: Rand weiss (schlaegt leicht mit), Herz innen rot (schlaegt) */
+/* OUTLINE: kein Rand mehr -- nur das ganze Herz rot, das flackert. Der Schlag
+ * setzt die Grundhelligkeit, ein Sinus-Flackern legt sich unruhig darueber. */
 static void render_outline(const render_ctx_t *c)
 {
 	float e = beat_env(c->phase);
-	float wr = 0.30f + e * 0.50f;     /* weisser Rand, lebt im Takt */
+	float t = (float)c->now * 0.001f;
 	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
-		if (px_rim[i]) {
-			set_rgb(i, wr, wr, wr);
-		} else {
-			set_wine(i, 0.20f + e * 0.80f, px_falloff[i]);  /* Innen weinrot schattiert */
-		}
+		float flick = 0.70f + 0.30f * sinf(t * 6.0f + i * 1.7f)
+		                    + 0.15f * sinf(t * 13.0f + i * 0.9f);
+		if (flick < 0.0f) flick = 0.0f;
+		if (flick > 1.0f) flick = 1.0f;
+		set_wine(i, (0.18f + e * 0.82f) * flick, px_falloff[i]);  /* rot, weinrot schattiert */
 	}
 }
 
-/* ZELDA: linke Haelfte volles Herz in weinroter Schattierung (schlaegt),
- * rechte Haelfte leerer Container mit WEISSEM Umriss -- ohne Schwarzlicht
- * ist eine dunkle Outline unsichtbar, weiss zeigt die Herzkontur. */
+/* ZELDA: ganze Herzkontur WEISS (ohne Schwarzlicht waere ein dunkler Umriss
+ * unsichtbar), linke Haelfte innen weinrot gefuellt + schlaegt, rechte Haelfte
+ * innen leer -- wie ein halbes Leben in Zelda. */
 static void render_zelda(const render_ctx_t *c)
 {
 	float e = beat_env(c->phase);
+	float w = 0.55f + e * 0.30f;                  /* kompletter weisser Rand, atmet */
 	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
-		if ((float)cell_col[i] <= CENTER_COL) {
-			float v = 0.25f + e * 0.75f;          /* gefuellte Haelfte, schlaegt */
-			set_wine(i, v, px_falloff[i]);        /* Rot mit weinrotem Rand-Schatten */
-		} else if (px_rim[i]) {
-			float w = 0.16f + e * 0.10f;          /* leere Haelfte: weisser Umriss, atmet leicht */
-			set_rgb(i, w, w, w * 1.05f);
+		if (px_rim[i]) {
+			set_rgb(i, w, w, w);                  /* ganze Kontur weiss */
+		} else if ((float)cell_col[i] <= CENTER_COL) {
+			float v = 0.25f + e * 0.75f;          /* gefuellte (linke) Haelfte */
+			set_wine(i, v, px_falloff[i]);        /* weinrot schattiert */
 		} else {
-			set_rgb(i, 0.0f, 0.0f, 0.0f);
+			set_rgb(i, 0.0f, 0.0f, 0.0f);         /* leere (rechte) Haelfte */
 		}
 	}
 }
@@ -458,17 +438,6 @@ static void render_concentric(const render_ctx_t *c)
 	}
 }
 
-/* SPIN: rotierendes Farbrad um die Mitte, Helligkeit pulst im Takt */
-static void render_spin(const render_ctx_t *c)
-{
-	float v = 0.40f + 0.60f * beat_env(c->phase);
-	float t = (float)c->now * 0.15f;
-	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
-		float hue = px_angle[i] * RAD2DEG + t;   /* rad -> deg + Drehung */
-		set_hsv(i, hue, 1.0f, v * px_falloff[i]);
-	}
-}
-
 /* STROBE: Techno-Strobe -- jeder Schlag zuendet das ganze Herz in neuer Farbe */
 static void render_strobe(const render_ctx_t *c)
 {
@@ -486,29 +455,17 @@ static void render_strobe(const render_ctx_t *c)
 }
 
 /* ---------- Modus-Tabelle: Name (fuers Web-Portal) + Render-Funktion ----------
- * Index = pulse_mode_t. Eine Zeile pro Modus; das Web-Portal kann die Liste
- * (Name + MODE_COUNT) direkt hieraus aufbauen.                              */
+ * Wird aus MODE_LIST erzeugt (siehe oben) -- Index = pulse_mode_t. Das
+ * Web-Portal baut die Liste aus modes[].name + MODE_COUNT auf.             */
 typedef struct {
 	const char  *name;
 	render_fn_t  render;
 } mode_info_t;
 
 static const mode_info_t modes[MODE_COUNT] = {
-	[MODE_SINGLE]     = { "Single",     render_pulse },
-	[MODE_LUBDUB]     = { "Lub-Dub",    render_pulse },
-	[MODE_RIPPLE]     = { "Ripple",     render_ripple },
-	[MODE_FILL]       = { "Fill",       render_fill },
-	[MODE_SPARKLE]    = { "Sparkle",    render_sparkle },
-	[MODE_COMET]      = { "Comet",      render_comet },
-	[MODE_EMBER]      = { "Ember",      render_ember },
-	[MODE_RING]       = { "Ring",       render_ring },
-	[MODE_OUTLINE]    = { "Outline",    render_outline },
-	[MODE_ZELDA]      = { "Zelda",      render_zelda },
-	[MODE_RAINBOW]    = { "Rainbow",    render_rainbow },
-	[MODE_PLASMA]     = { "Plasma",     render_plasma },
-	[MODE_CONCENTRIC] = { "Concentric", render_concentric },
-	[MODE_SPIN]       = { "Spin",       render_spin },
-	[MODE_STROBE]     = { "Strobe",     render_strobe },
+	#define X(id, name, fn) [MODE_##id] = { name, fn },
+	MODE_LIST(X)
+	#undef X
 };
 
 /* ============ Status-Anzeigen (Verbindungs-Lifecycle) ============ */

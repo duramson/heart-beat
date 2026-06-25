@@ -54,8 +54,10 @@ idf.py -p /dev/cu.usbmodemXXXX flash monitor
   Coexistence-gated, started on demand only — see [WEBINTERFACE_PLAN.md](firmware-c6/WEBINTERFACE_PLAN.md).
 - **`main.c`** — `app_main` wiring only.
 
-**Adding an effect mode:** enum entry + `render_*` function + one row in `modes[]`,
-all in `heart_core.c`. The web portal enumerates modes from the registry automatically.
+**Adding an effect mode:** write the `render_*` function + add one line to the
+`MODE_LIST(X)` X-macro in `heart_core.c` — that single list generates both the
+`pulse_mode_t` enum and the `modes[]` table. Removing a mode = delete its line.
+The web portal enumerates modes from the registry automatically.
 
 ## Portability rule (keep the core clean)
 
