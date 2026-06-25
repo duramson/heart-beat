@@ -15,6 +15,12 @@
 
 #include "ble_hrs.h"
 #include "effects.h"
+#include "web_portal.h"
+
+/* Web-Portal zum Testen automatisch beim Boot starten? Default AUS, damit der
+ * H10-Link stabil bleibt (WLAN+BLE-Coex stoert ihn). Spaetere Aktivierung
+ * (Taster, "kein Gurt"-Idle, ...) ist noch offen -> dann web_portal_start(). */
+#define WEB_PORTAL_AUTOSTART  0
 
 static const char *TAG = "heartbeat";
 
@@ -34,4 +40,9 @@ void app_main(void)
 
 	/* NimBLE-Central starten (scannt + verbindet den H10) */
 	ble_central_start();
+
+#if WEB_PORTAL_AUTOSTART
+	/* Nur zum Testen: AP 'Heart.beat' -> http://192.168.4.1/ */
+	web_portal_start();
+#endif
 }

@@ -10,8 +10,10 @@ CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
 # Etwas groesserer Main-Stack (Pulse-Engine nutzt Floats/expf)
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
 
-# --- BLE-Stabilitaet: kein WLAN/Coex, BLE bekommt das ganze Funkmodul ---
-# (Coex klaut BLE sonst Funkzeit -> 0x3e-Verbindungsabbrueche zum H10.)
-# WLAN spaeter fuers Webinterface gezielt wieder rein.
-CONFIG_ESP_COEX_SW_COEXIST_ENABLE=n
-CONFIG_ESP_WIFI_ENABLED=n
+# --- WLAN fuers Web-Portal (web_portal.c) ---
+# WLAN ist verfuegbar, wird aber NICHT automatisch gestartet (siehe main.c).
+# Solange der AP aus ist, bleibt das Funkmodul beim BLE -> H10-Link stabil.
+# Coex ist aktiv, damit der AP bei Bedarf parallel zum BLE laufen kann; das
+# kann die H10-Verbindung stoeren (0x3e) -> Portal gezielt starten/stoppen.
+CONFIG_ESP_WIFI_ENABLED=y
+CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y
