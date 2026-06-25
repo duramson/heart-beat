@@ -24,7 +24,7 @@
 static const char *TAG = "display";
 
 /* ---------- Timing ---------- */
-#define DATA_TIMEOUT_MS    5000
+#define DATA_TIMEOUT_MS    3000
 #define FRAME_MS              8     /* ~120 fps */
 
 /* Auto-Cycle: zum Testen alle 30 s den Modus wechseln (spaeter Web-Portal). */
@@ -572,38 +572,24 @@ static void render_spinner(int64_t now)
 /* Verbunden: animierter gruener Haken, wird ueber CHECK_DRAW_MS "gezeichnet" */
 static void render_check(int64_t elapsed)
 {
-	const float Ax = 2.0f, Ay = 3.2f;   /* Start (links)            */
-	const float Bx = 3.3f, By = 4.3f;   /* Knick (unten)            */
-	const float Cx = 6.0f, Cy = 1.2f;   /* Ende (oben rechts)       */
+	/* Haken-Pixel in Zeichen-Reihenfolge: kurze Arm-Spitze -> Knick (unten)
+	 * -> langer Arm hoch. Horizontal gespiegelt, weil die Spalten-Achse
+	 * physisch andersrum laeuft (sonst steht der Haken falsch herum).
+	 * U30,33,28,21,13,5. */
+	static const uint8_t check_path[] = { 29, 32, 27, 20, 12, 4 };
+	const int len = sizeof(check_path) / sizeof(check_path[0]);
+
 	float p = (float)elapsed / (float)CHECK_DRAW_MS;
 	if (p > 1.0f) {
 		p = 1.0f;
 	}
+	int lit = (int)(p * len + 0.999f);   /* wieviele Pixel schon "gezeichnet" */
+
 	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
-		float best = 0.0f;
-		for (int k = 0; k <= 24; k++) {
-			float s = (float)k / 24.0f;
-			if (s > p) {
-				break;
-			}
-			float cx, cy;
-			if (s < 0.38f) {            /* kurzer Abstrich A->B */
-				float u = s / 0.38f;
-				cx = Ax + (Bx - Ax) * u;
-				cy = Ay + (By - Ay) * u;
-			} else {                    /* langer Aufstrich B->C */
-				float u = (s - 0.38f) / 0.62f;
-				cx = Bx + (Cx - Bx) * u;
-				cy = By + (Cy - By) * u;
-			}
-			float dx = cx - (float)cell_col[i];
-			float dy = cy - (float)cell_row[i];
-			float g = expf(-(dx * dx + dy * dy) / (2.0f * 0.7f * 0.7f));
-			if (g > best) {
-				best = g;
-			}
-		}
-		set_rgb(i, 0.0f, best, best * 0.10f);   /* gruen */
+		set_rgb(i, 0.0f, 0.0f, 0.0f);
+	}
+	for (int k = 0; k < lit; k++) {
+		set_rgb(check_path[k], 0.0f, 1.0f, 0.10f);   /* gruen, hart */
 	}
 }
 

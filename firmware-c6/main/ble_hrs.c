@@ -105,8 +105,15 @@ static void parse_hrm(const uint8_t *d, uint16_t len)
 		target_period_ms = (uint16_t)(60000u / hr);
 	}
 
-	last_data_ms = now_ms();
-	ESP_LOGI(TAG, "HR %u bpm  Periode %u ms", hr, target_period_ms);
+	/* Nur ein echter Schlag zaehlt als frische Daten. Sonst frischt der H10
+	 * off-body (HR=0 / Rauschen) den Timestamp auf, der Dropout-Timeout greift
+	 * nie und das Herz "dreht durch" statt ins Atmen zu fallen. */
+	bool valid = got_rr || hr > 0;
+	if (valid) {
+		last_data_ms = now_ms();
+	}
+	ESP_LOGI(TAG, "HR %u bpm  Periode %u ms%s",
+		 hr, target_period_ms, valid ? "" : "  (ignoriert)");
 }
 
 /* ---------- GATT Discovery: Descriptors -> CCCD finden & abonnieren ---------- */
