@@ -16,3 +16,4 @@ void display_task(void *arg);
 int          display_mode_count(void);          /* Anzahl Effekt-Modi          */
 const char  *display_mode_name(int mode);       /* Anzeigename oder "?"         */
 void         display_set_mode(int mode);         /* aktiven Modus setzen (no-op bei Bereichsfehler) */
+int          display_mode_current(void);         /* aktuell aktiver Modus-Index */

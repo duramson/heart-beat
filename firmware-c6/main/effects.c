@@ -25,7 +25,8 @@ static const char *TAG = "display";
 
 /* ---------- Timing ---------- */
 #define DATA_TIMEOUT_MS    3000
-#define FRAME_MS              8     /* ~120 fps */
+#define FRAME_MS              8     /* ~120 fps (Effekte/Status, fluessig)   */
+#define IDLE_FRAME_MS        33     /* ~30 fps im Tiefen-Idle (Atmen) -> spart CPU */
 
 /* Auto-Cycle: zum Testen alle 30 s den Modus wechseln (spaeter Web-Portal). */
 #define AUTOCYCLE      1
@@ -39,7 +40,7 @@ static const char *TAG = "display";
 #define GRAD_STRENGTH      0.55f
 #define SPREAD_MS          12.0f
 #define BREATHE_MS       4000.0f
-#define BREATHE_AMP        0.60f
+#define BREATHE_AMP        0.45f   /* gedrosselt: Idle-LEDs dominieren den Verbrauch */
 #define WARM_TINT          0.12f   /* Gruen-Anteil im "warmen Rot" der Schlag-Effekte */
 
 #define PI_F          3.14159265f
@@ -620,6 +621,7 @@ void display_task(void *arg)
 #endif
 
 		bool data = have_link && ((now - last_data_ms) < DATA_TIMEOUT_MS);
+		int  frame_ms = FRAME_MS;   /* wird im Tiefen-Idle hochgesetzt */
 
 		/* Schlag-Phase laeuft mit, solange Daten kommen (Timing bleibt kohaerent) */
 		bool new_beat = false;
@@ -656,11 +658,12 @@ void display_task(void *arg)
 				render_x_fail(since - SPINNER_MS);            /* rotes X, 3x blinken */
 			} else {
 				render_breathe(now);                          /* Default */
+				frame_ms = IDLE_FRAME_MS;   /* Tiefen-Idle: Takt runter, CPU spart */
 			}
 		}
 
 		led_strip_refresh(strip);
-		vTaskDelay(pdMS_TO_TICKS(FRAME_MS));
+		vTaskDelay(pdMS_TO_TICKS(frame_ms));
 	}
 }
 
@@ -680,4 +683,9 @@ void display_set_mode(int mode)
 	if (mode >= 0 && mode < MODE_COUNT) {
 		pulse_mode = (pulse_mode_t)mode;
 	}
+}
+
+int display_mode_current(void)
+{
+	return (int)pulse_mode;
 }
