@@ -114,6 +114,11 @@ static volatile pulse_mode_t pulse_mode = MODE_SINGLE;
 #define SPREAD_MS          12.0f
 #define BREATHE_MS       4000.0f
 #define BREATHE_AMP        0.60f
+#define WARM_TINT          0.12f   /* Gruen-Anteil im "warmen Rot" der Schlag-Effekte */
+
+#define PI_F          3.14159265f
+#define TWO_PI_F      (2.0f * PI_F)
+#define RAD2DEG          57.2958f  /* 180/pi: Bogenmass -> Grad */
 
 /* ---------- Status-Anzeige (Verbindungs-Lifecycle) ---------- */
 #define CHECK_MS       1200   /* gruener Haken nach Connect        */
@@ -233,6 +238,27 @@ static void hsv2rgb(float h, float s, float v, float *r, float *g, float *b)
 	else if (h < 300.0f) { rr = x; gg = 0; bb = c; }
 	else                 { rr = c; gg = 0; bb = x; }
 	*r = rr + m; *g = gg + m; *b = bb + m;
+}
+
+/* HSV direkt in den Strang (spart das r/g/b-Zwischenpaar in fast jedem Modus) */
+static inline void set_hsv(int i, float h, float s, float v)
+{
+	float r, g, b;
+	hsv2rgb(h, s, v, &r, &g, &b);
+	set_rgb(i, r, g, b);
+}
+
+/* Gauss-Glocke um 0 mit Breite sigma (fuer Ring/Schweif/Haken) */
+static inline float gauss(float d, float sigma)
+{
+	return expf(-(d * d) / (2.0f * sigma * sigma));
+}
+
+/* Generischer Einzelschlag (SINGLE-Huellkurve) -- Helligkeits-Puls fuer die
+ * Farb-Effekte, die selbst keine eigene Schlag-Form brauchen. */
+static inline float beat_env(float phase)
+{
+	return envelope_p(phase, &mode_params[MODE_SINGLE]);
 }
 
 /* ---------- HR-Measurement parsen (Standard-HRS-Format) ---------- */
@@ -552,28 +578,35 @@ static void self_test(void)
 	vTaskDelay(pdMS_TO_TICKS(200));
 }
 
-/* ============ Effekt-Modi (rendern in den Strang) ============ */
+/* ============ Effekt-Modi (rendern in den Strang) ============
+ * Einheitliche Signatur render_fn_t -> table-driven Dispatch (siehe modes[]).
+ * Neuen Modus = Enum-Eintrag + render_*-Funktion + eine Zeile in modes[].   */
+typedef struct {
+	float   phase;      /* Position im aktuellen Schlag (ms)        */
+	float   period;     /* Laenge des aktuellen Schlags (ms)        */
+	int64_t now;        /* now_ms() dieses Frames                   */
+	bool    new_beat;   /* true im ersten Frame eines neuen Schlags */
+} render_ctx_t;
+typedef void (*render_fn_t)(const render_ctx_t *c);
 
 /* SINGLE/LUBDUB: Helligkeit folgt der Huellkurve, leicht warmes Rot */
-static void render_pulse(float phase)
+static void render_pulse(const render_ctx_t *c)
 {
 	const pulse_params_t *p = &mode_params[pulse_mode];
 	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
-		float t = phase - px_dist[i] * SPREAD_MS;
+		float t = c->phase - px_dist[i] * SPREAD_MS;
 		float e = envelope_p(t, p) * px_falloff[i];
-		set_rgb(i, e, e * 0.12f, 0.0f);
+		set_rgb(i, e, e * WARM_TINT, 0.0f);
 	}
 }
 
 /* RIPPLE: heller Ring laeuft pro Schlag vom Kern nach aussen */
-static void render_ripple(float phase, float period)
+static void render_ripple(const render_ctx_t *c)
 {
-	float f = (period > 0.0f) ? phase / period : 0.0f;
+	float f = (c->period > 0.0f) ? c->phase / c->period : 0.0f;
 	float radius = f * (g_maxdist + 1.2f);
-	const float W = 0.9f;
 	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
-		float d = px_dist[i] - radius;
-		float ring = expf(-(d * d) / (2.0f * W * W));
+		float ring = gauss(px_dist[i] - radius, 0.9f);
 		float core = ring * ring;
 		float e = ring * (1.0f - f * 0.3f);
 		set_rgb(i, e, core * 0.6f, core * 0.4f);   /* rotes Band, weiss-heisser Kern */
@@ -581,9 +614,9 @@ static void render_ripple(float phase, float period)
 }
 
 /* FILL: Herz fuellt sich pro Schlag von unten nach oben, Farbverlauf */
-static void render_fill(float phase, float period)
+static void render_fill(const render_ctx_t *c)
 {
-	float f = (period > 0.0f) ? phase / period : 0.0f;
+	float f = (c->period > 0.0f) ? c->phase / c->period : 0.0f;
 	float fillf = (f < 0.6f) ? (f / 0.6f) : 1.0f;
 	float fade  = (f < 0.6f) ? 1.0f : (1.0f - (f - 0.6f) / 0.4f);
 	float front = g_maxrow * (1.0f - fillf);
@@ -598,17 +631,15 @@ static void render_fill(float phase, float period)
 		}
 		float e = lit * fade;
 		float hue = (1.0f - rr / g_maxrow) * 40.0f;  /* unten rot -> oben orange */
-		float r, g, b;
-		hsv2rgb(hue, 1.0f, e, &r, &g, &b);
-		set_rgb(i, r, g, b);
+		set_hsv(i, hue, 1.0f, e);
 	}
 }
 
 /* SPARKLE: zufaellige warme Funken auf jeden Schlag, ueber dunkelrotem Grund */
-static void render_sparkle(bool new_beat)
+static void render_sparkle(const render_ctx_t *c)
 {
 	static float spark[STRIP_NUM_PIXELS];
-	if (new_beat) {
+	if (c->new_beat) {
 		int count = 6 + (esp_random() % 6);
 		for (int k = 0; k < count; k++) {
 			spark[esp_random() % STRIP_NUM_PIXELS] = 1.0f;
@@ -622,16 +653,15 @@ static void render_sparkle(bool new_beat)
 }
 
 /* COMET: heller Punkt rast pro Schlag einmal U1->U34 mit Schweif */
-static void render_comet(float phase, float period)
+static void render_comet(const render_ctx_t *c)
 {
-	float f = (period > 0.0f) ? phase / period : 0.0f;
+	float f = (c->period > 0.0f) ? c->phase / c->period : 0.0f;
 	float pos = f * (float)(STRIP_NUM_PIXELS - 1);
 	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
 		float d = pos - (float)i;
-		float e = (d >= 0.0f)
-		        ? expf(-(d * d) / (2.0f * 3.0f * 3.0f))    /* Schweif hinterher */
-		        : expf(-(d * d) / (2.0f * 0.6f * 0.6f));   /* scharfe Spitze */
-		float head = expf(-(d * d) / (2.0f * 0.8f * 0.8f));
+		float e = (d >= 0.0f) ? gauss(d, 3.0f)    /* Schweif hinterher */
+		                      : gauss(d, 0.6f);   /* scharfe Spitze    */
+		float head = gauss(d, 0.8f);
 		float r, g, b;
 		hsv2rgb(18.0f, 1.0f, e, &r, &g, &b);               /* orange-roter Schweif */
 		set_rgb(i, r + head, g + head * 0.9f, b + head * 0.7f); /* weisser Kopf */
@@ -639,10 +669,10 @@ static void render_comet(float phase, float period)
 }
 
 /* EMBER: ruhiges Glimmen mit Flackern, flammt im Takt auf */
-static void render_ember(float phase, int64_t now)
+static void render_ember(const render_ctx_t *c)
 {
-	float flare = envelope_p(phase, &mode_params[MODE_SINGLE]);
-	float t = (float)now * 0.001f;
+	float flare = beat_env(c->phase);
+	float t = (float)c->now * 0.001f;
 	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
 		float flick = 0.6f + 0.4f * sinf(t * 2.3f + i * 1.7f)
 		                   + 0.2f * sinf(t * 5.1f + i * 0.9f);
@@ -650,19 +680,17 @@ static void render_ember(float phase, int64_t now)
 		if (flick > 1.0f) flick = 1.0f;
 		float e = 0.12f * flick + flare * 0.8f * px_falloff[i];
 		float hue = 8.0f + e * 22.0f;       /* tiefrot -> orange im Peak */
-		float r, g, b;
-		hsv2rgb(hue, 1.0f, e, &r, &g, &b);
-		set_rgb(i, r, g, b);
+		set_hsv(i, hue, 1.0f, e);
 	}
 }
 
 /* RING: nur der aeussere Rand schlaegt (rot), innen dunkel */
-static void render_ring(float phase)
+static void render_ring(const render_ctx_t *c)
 {
-	float e = envelope_p(phase, &mode_params[MODE_SINGLE]);
+	float e = beat_env(c->phase);
 	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
 		if (px_rim[i]) {
-			set_rgb(i, e, e * 0.12f, 0.0f);
+			set_rgb(i, e, e * WARM_TINT, 0.0f);
 		} else {
 			set_rgb(i, 0.0f, 0.0f, 0.0f);
 		}
@@ -670,9 +698,9 @@ static void render_ring(float phase)
 }
 
 /* OUTLINE: Rand weiss (schlaegt leicht mit), Herz innen rot (schlaegt) */
-static void render_outline(float phase)
+static void render_outline(const render_ctx_t *c)
 {
-	float e = envelope_p(phase, &mode_params[MODE_SINGLE]);
+	float e = beat_env(c->phase);
 	float wr = 0.30f + e * 0.50f;     /* weisser Rand, lebt im Takt */
 	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
 		if (px_rim[i]) {
@@ -685,9 +713,9 @@ static void render_outline(float phase)
 
 /* ZELDA: linke Haelfte volles rotes Herz (schlaegt), rechte Haelfte leerer
  * Container (nur schwacher Rand) -- wie ein halbes Leben in Zelda. */
-static void render_zelda(float phase)
+static void render_zelda(const render_ctx_t *c)
 {
-	float e = envelope_p(phase, &mode_params[MODE_SINGLE]);
+	float e = beat_env(c->phase);
 	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
 		if ((float)cell_col[i] <= CENTER_COL) {
 			float v = 0.25f + e * 0.75f;          /* gefuellte Haelfte, schlaegt */
@@ -701,80 +729,94 @@ static void render_zelda(float phase)
 }
 
 /* RAINBOW: diagonaler Regenbogen, scrollt, Helligkeit pulst im Takt */
-static void render_rainbow(float phase, int64_t now)
+static void render_rainbow(const render_ctx_t *c)
 {
-	float e = envelope_p(phase, &mode_params[MODE_SINGLE]);
-	float v = 0.35f + 0.65f * e;
-	float t = (float)now * 0.10f;
+	float v = 0.35f + 0.65f * beat_env(c->phase);
+	float t = (float)c->now * 0.10f;
 	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
 		float hue = t + cell_col[i] * 22.0f + cell_row[i] * 16.0f;
-		float r, g, b;
-		hsv2rgb(hue, 1.0f, v * px_falloff[i], &r, &g, &b);
-		set_rgb(i, r, g, b);
+		set_hsv(i, hue, 1.0f, v * px_falloff[i]);
 	}
 }
 
 /* PLASMA: psychedelisches Farb-Plasma aus ueberlagerten Sinuswellen */
-static void render_plasma(float phase, int64_t now)
+static void render_plasma(const render_ctx_t *c)
 {
-	float e = envelope_p(phase, &mode_params[MODE_SINGLE]);
-	float v = 0.5f + 0.5f * e;
-	float t = (float)now * 0.001f;
+	float v = 0.5f + 0.5f * beat_env(c->phase);
+	float t = (float)c->now * 0.001f;
 	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
 		float x = (float)cell_col[i], y = (float)cell_row[i];
 		float p = sinf(x * 0.7f + t * 1.3f)
 		        + sinf(y * 0.8f - t * 1.1f)
 		        + sinf((x + y) * 0.5f + t * 1.7f);
 		float hue = (p + 3.0f) * 60.0f + t * 30.0f;
-		float r, g, b;
-		hsv2rgb(hue, 1.0f, v * px_falloff[i], &r, &g, &b);
-		set_rgb(i, r, g, b);
+		set_hsv(i, hue, 1.0f, v * px_falloff[i]);
 	}
 }
 
 /* CONCENTRIC: konzentrische Regenbogen-Ringe, wandern, pulsen im Takt */
-static void render_concentric(float phase, int64_t now)
+static void render_concentric(const render_ctx_t *c)
 {
-	float e = envelope_p(phase, &mode_params[MODE_SINGLE]);
-	float v = 0.40f + 0.60f * e;
-	float t = (float)now * 0.12f;
+	float v = 0.40f + 0.60f * beat_env(c->phase);
+	float t = (float)c->now * 0.12f;
 	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
 		float hue = px_dist[i] * 55.0f - t;
-		float r, g, b;
-		hsv2rgb(hue, 1.0f, v * px_falloff[i], &r, &g, &b);
-		set_rgb(i, r, g, b);
+		set_hsv(i, hue, 1.0f, v * px_falloff[i]);
 	}
 }
 
 /* SPIN: rotierendes Farbrad um die Mitte, Helligkeit pulst im Takt */
-static void render_spin(float phase, int64_t now)
+static void render_spin(const render_ctx_t *c)
 {
-	float e = envelope_p(phase, &mode_params[MODE_SINGLE]);
-	float v = 0.40f + 0.60f * e;
-	float t = (float)now * 0.15f;
+	float v = 0.40f + 0.60f * beat_env(c->phase);
+	float t = (float)c->now * 0.15f;
 	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
-		float hue = px_angle[i] * 57.2958f + t;   /* rad -> deg + Drehung */
-		float r, g, b;
-		hsv2rgb(hue, 1.0f, v * px_falloff[i], &r, &g, &b);
-		set_rgb(i, r, g, b);
+		float hue = px_angle[i] * RAD2DEG + t;   /* rad -> deg + Drehung */
+		set_hsv(i, hue, 1.0f, v * px_falloff[i]);
 	}
 }
 
 /* STROBE: Techno-Strobe -- jeder Schlag zuendet das ganze Herz in neuer Farbe */
-static void render_strobe(bool new_beat)
+static void render_strobe(const render_ctx_t *c)
 {
 	static float hue = 0.0f, b = 0.0f;
-	if (new_beat) {
+	if (c->new_beat) {
 		hue = (float)(esp_random() % 360);
 		b = 1.0f;
 	}
 	b *= 0.86f;
 	float r, g, bl;
-	hsv2rgb(hue, 1.0f, b, &r, &g, &bl);
+	hsv2rgb(hue, 1.0f, b, &r, &g, &bl);            /* einmal pro Frame, ganzes Herz */
 	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
 		set_rgb(i, r, g, bl);
 	}
 }
+
+/* ---------- Modus-Tabelle: Name (fuers Web-Portal) + Render-Funktion ----------
+ * Index = pulse_mode_t. Eine Zeile pro Modus; das Web-Portal kann die Liste
+ * (Name + MODE_COUNT) direkt hieraus aufbauen.                              */
+typedef struct {
+	const char  *name;
+	render_fn_t  render;
+} mode_info_t;
+
+static const mode_info_t modes[MODE_COUNT] = {
+	[MODE_SINGLE]     = { "Single",     render_pulse },
+	[MODE_LUBDUB]     = { "Lub-Dub",    render_pulse },
+	[MODE_RIPPLE]     = { "Ripple",     render_ripple },
+	[MODE_FILL]       = { "Fill",       render_fill },
+	[MODE_SPARKLE]    = { "Sparkle",    render_sparkle },
+	[MODE_COMET]      = { "Comet",      render_comet },
+	[MODE_EMBER]      = { "Ember",      render_ember },
+	[MODE_RING]       = { "Ring",       render_ring },
+	[MODE_OUTLINE]    = { "Outline",    render_outline },
+	[MODE_ZELDA]      = { "Zelda",      render_zelda },
+	[MODE_RAINBOW]    = { "Rainbow",    render_rainbow },
+	[MODE_PLASMA]     = { "Plasma",     render_plasma },
+	[MODE_CONCENTRIC] = { "Concentric", render_concentric },
+	[MODE_SPIN]       = { "Spin",       render_spin },
+	[MODE_STROBE]     = { "Strobe",     render_strobe },
+};
 
 /* ============ Status-Anzeigen (Verbindungs-Lifecycle) ============ */
 
@@ -884,7 +926,7 @@ static void pulse_task(void *arg)
 		if (now - last_cycle >= AUTOCYCLE_MS) {
 			last_cycle = now;
 			pulse_mode = (pulse_mode + 1) % MODE_COUNT;
-			ESP_LOGI(TAG, "Auto-Cycle -> Modus %d", (int)pulse_mode);
+			ESP_LOGI(TAG, "Auto-Cycle -> %s", modes[pulse_mode].name);
 		}
 #endif
 
@@ -908,24 +950,13 @@ static void pulse_task(void *arg)
 			   (now - t_disconnected_ms) < X_MS) {
 			render_x(now);                                         /* rotes X */
 		} else if (data) {
-			switch (pulse_mode) {                                  /* normale Effekte */
-			case MODE_RIPPLE:     render_ripple(phase, period);    break;
-			case MODE_FILL:       render_fill(phase, period);      break;
-			case MODE_SPARKLE:    render_sparkle(new_beat);        break;
-			case MODE_COMET:      render_comet(phase, period);     break;
-			case MODE_EMBER:      render_ember(phase, now);        break;
-			case MODE_RING:       render_ring(phase);              break;
-			case MODE_OUTLINE:    render_outline(phase);           break;
-			case MODE_ZELDA:      render_zelda(phase);             break;
-			case MODE_RAINBOW:    render_rainbow(phase, now);      break;
-			case MODE_PLASMA:     render_plasma(phase, now);       break;
-			case MODE_CONCENTRIC: render_concentric(phase, now);   break;
-			case MODE_SPIN:       render_spin(phase, now);         break;
-			case MODE_STROBE:     render_strobe(new_beat);         break;
-			case MODE_SINGLE:
-			case MODE_LUBDUB:
-			default:              render_pulse(phase);             break;
-			}
+			render_ctx_t ctx = {                                   /* normale Effekte */
+				.phase    = phase,
+				.period   = period,
+				.now      = now,
+				.new_beat = new_beat,
+			};
+			modes[pulse_mode].render(&ctx);
 		} else {
 			/* keine Daten: Spinner -> X (3x, "erfolglos") -> Default-Atmen */
 			int64_t anchor = (t_disconnected_ms >= 0) ? t_disconnected_ms : t_boot;
