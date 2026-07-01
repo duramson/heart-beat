@@ -4,7 +4,34 @@ Wiederbelebung des Zephyr-Ports (XIAO **nRF52840**, non-Sense, auf der Herz-PCB)
 zweite Schale um den portablen `heart_core.c`. Der C6/ESP-IDF-Build (`firmware-c6/`)
 bleibt das laufende Produktiv-System; dies hier ist der Port-Versuch.
 
-## TL;DR Stand (2026-06-25)
+## TL;DR Stand (2026-07-01, Windows) — env-These WIDERLEGT
+
+Neu aufgesetzt unter **Windows** (nRF Connect SDK v3.2.4 via `nrfutil sdk-manager`
+nach `C:\ncs`; Env-Script `~/nrf-tools/ncs-env.ps1`; Flash per `~/nrf-tools/flash-uf2.ps1`,
+UF2-Drag-Drop funktioniert nativ). Bisektion mit verlässlicher Onboard-LED:
+
+- ❌ **„Kaputtes macOS-Build-Env" ist WIDERLEGT** — die frische Windows-Toolchain
+  erzeugt **exakt denselben Fehler**. Die Ursache ist nicht das Env.
+- ✅ **Flash/Boot/LED-Kette gesund**: Zephyr-`blinky` (FPU=n) blinkt sauber.
+- ❌ **ws2812-SPI-Treiber ausgeschlossen**: Build mit `CONFIG_SPI/LED_STRIP/
+  WS2812_STRIP_SPI=n` + `USE_STRIP=0` bootet **trotzdem nicht**.
+- ✅ **Fehler hängt am Linken von `heart_core`** und der Fault ist **prä-GPIO-früh**:
+  weder eine USB-CDC-Konsole (Snippet `cdc-acm-console`, USB enumeriert kurz als
+  VID_2FE3, dann Halt) **noch** ein eigener `k_sys_fatal_error_handler` (blinkt die
+  Onboard-LED) geben **irgendetwas** aus.
+- `heart_core.c` ist strukturell sauber (nur `math.h`/`stddef.h`, alle Globals BSS/
+  `const`, **kein** `__attribute__((constructor))`/`SYS_INIT`) → per Standard-C
+  unmöglich Pre-main-Fault → riecht nach **Toolchain-/Link-/Startup-Interaktion**.
+
+**🔴 Konsequenz: ohne Onboard-Debugger ist Weiterraten sinnlos.** Nächster Schritt:
+**SWD-Probe** (2. RPi Pico als CMSIS-DAP/picoprobe, oder J-Link) → RTT+GDB →
+Fault-PC + CFSR direkt lesen. Noch offene Blind-Achsen: `CONFIG_FPU=y`; `heart_core`
+linken aber **nicht** aufrufen (Link- vs. Laufzeit-Fault trennen).
+
+Diagnose-Gerüst steckt (guarded) in `src/main.c` — Build mit `-DHEART_DIAG`
+(Stage-Marker + LED-Fatal-Handler).
+
+## TL;DR Stand (2026-06-25) — historisch (env-These, inzwischen widerlegt)
 
 - ✅ **`heart_core.c` baut wortgleich auf Zephyr** (`firmware-nrf/`, single source aus `firmware-c6/main`).
 - ✅ **Flashen auf macOS 26 GELÖST** (war wochenlang der Killer): nativer Drag-Drop/`cp`
