@@ -1,5 +1,83 @@
 # nRF52840 Bring-up — Stand, Saga & Flash-Pipeline
 
+## ✅ GELÖST (2026-07-02, macOS): heart_core läuft auf dem nRF52840 Sense
+
+**`build-full` (upstream Zephyr 4.4.1) bootet und läuft auf dem frischen XIAO
+nRF52840 Sense** (3×-Blink + 2-Hz-Statustakt). Es waren ZWEI überlagerte Fehler,
+die sich gegenseitig maskiert haben:
+
+1. **Der macOS-Flash-Pfad hat größere Images nie abgeliefert.** Der fskit-Bug
+   betrifft nur xattr-Kopien (`cp`, Finder, `ditto`) — **plain `O_WRONLY`-Writes
+   mit `fsync` gehen durch**, ohne sudo, ohne Legacy-Mount:
+   `scripts/flash-macos-uf2write.py` (DER neue Flash-Weg; wartet auch aufs
+   Reboot-Signal). Der Legacy-Mount-`cp` hat bei 260-Block-Images den Bootloader
+   nie zum Übernehmen gebracht (Volume blieb gemountet = nichts geflasht) —
+   dadurch lief bei allen „Crash"-Beobachtungen in Wahrheit das ALTE Image.
+   Beweis: `scripts/readback-verify.sh` (liest `CURRENT.UF2` vom Bootloader
+   zurück, byteweiser Vergleich — erst „altes Windows-Image", nach
+   python-Write „IDENTISCH").
+2. **Das alte non-Sense-Board bootet auch byteverifizierte Images nicht**
+   (build-full und build-diag: Flash nachweislich korrekt, LED komplett tot,
+   Crash vor `SYS_INIT(EARLY)`; auch upstream-blinky dunkel). Auffällig:
+   `INFO_UF2.TXT` meldet dort **„SoftDevice: not found"** (Sense: S140 7.3.0
+   intakt) — das Board ist hardware-/flashseitig verdächtig. Bare-Metal-Test
+   (72-Byte-Blinky, scratchpad) stand noch aus, als es entnervt abgezogen wurde.
+
+**Konsequenz für die alten Bisektions-Ergebnisse: ALLE Datenpunkte von vor dem
+Readback-Verify sind ungültig** (unbekannt, was wirklich im Flash lag). Die
+„CONFIG_FPU=y crasht"- und „heart_core-Link crasht"-Thesen unten sind damit
+unbelegt und müssen bei Bedarf auf dem Sense neu getestet werden (FPU=y wäre
+für die Puls-Mathe ein Tempo-Gewinn).
+
+**Nächste Schritte:** PCB ans Sense löten → No-Link-Choreografie prüfen
+(Spinner → 3× X → Atmen) → BLE-HRS-Client als Zephyr-Schale nachziehen →
+`CONFIG_FPU=y` neu testen.
+
+### Neues Build-Env (macOS, nativ — ersetzt das NCS-Gefrickel)
+
+- Upstream **Zephyr v4.4.1** + **Zephyr-SDK 1.0.1** in `~/zephyrproject`
+  (west-Workspace, venv: `source ~/zephyrproject/.venv/bin/activate`).
+- Bauen: `cd ~/zephyrproject && west build -p always -b xiao_ble/nrf52840 \
+  <repo>/firmware-nrf -d <repo>/firmware-nrf/build-full`
+- Flashen: RST doppelt → `python3 firmware-nrf/scripts/flash-macos-uf2write.py
+  firmware-nrf/build-full/zephyr/zephyr.uf2` (kein sudo!)
+- Verifizieren (bei Zweifeln): erneut RST doppelt →
+  `bash firmware-nrf/scripts/readback-verify.sh <geflashtes.uf2>`
+- Diagnose-Builds: `-- -DCONFIG_COMPILER_OPT='"-DHEART_DIAG"'` (Early-Marker +
+  Stage-Blinkcodes) bzw. `'"-DHEART_LINK_ONLY"'` (Kern gelinkt, nie gerufen).
+
+## TL;DR Stand (2026-07-02, macOS, VORMITTAG) — dritte Toolchain + Readback-Plan (historisch)
+
+Neues, natives macOS-Build-Env (dritter unabhängiger Datenpunkt neben macOS-NCS
+und Windows-NCS): **upstream Zephyr v4.4.1 + Zephyr-SDK 1.0.1** in
+`~/zephyrproject` (venv: `source ~/zephyrproject/.venv/bin/activate`, dann
+`west build -b xiao_ble/nrf52840 firmware-nrf -d firmware-nrf/build-<x>`).
+Auch eine **andere Kernel-Version** als NCS v3.2.4 — falls der Bug dort lag,
+läuft dieses Image einfach.
+
+**Wichtige Re-Interpretation der Windows-Findings:** Der Diagnose-Build
+enumerierte kurz als **VID 2FE3 — das ist Zephyrs USB-VID**, nicht der
+Adafruit-Bootloader (239A). Heißt: Kernel + Treiber-Init liefen bereits!
+„Crash vor main()" ist damit wackelig. Und: der gemeinsame Faktor von macOS-
+und Windows-Fehlschlag ist nicht nur die Toolchain-Familie, sondern auch der
+**Bootloader-0.6.1-MSC-Schreibpfad** — These „Bootloader korrumpiert größere
+Images beim Schreiben" ist NICHT widerlegt und jetzt direkt testbar:
+`scripts/readback-verify.sh` liest `CURRENT.UF2` (live vom Bootloader
+generierter Flash-Inhalt) zurück und vergleicht byteweise. Kein SWD nötig.
+
+Build-Matrix liegt gebaut vor (alle UF2s strukturell verifiziert: lückenlos,
+Family 0xADA52840, App @ 0x27000, Vektortabellen plausibel):
+
+| Build | Inhalt | Beantwortet |
+|---|---|---|
+| `build-full` | Voll-Firmware, FPU=n | Läuft's mit Zephyr 4.4.1 einfach? |
+| `build-diag` | + `-DHEART_DIAG` | SYS_INIT(EARLY)-LED-Marker (4 Flicker, roh via P0-Register) + Stage-Blinken im Fatal-Handler |
+| `build-linkonly` | heart_core gelinkt, NIE aufgerufen (`-DHEART_LINK_ONLY`) | Link-Effekt vs. Laufzeit-Effekt (offene Blind-Achse) |
+| `build-fpu-diag` | FPU=y + Diagnose | FPU-Achse; Early-Marker zeigt, ob prep_c (inkl. FPU-Init) überlebt |
+
+Flash-Reihenfolge: full → (falls dunkel) diag → readback-verify → linkonly.
+
+
 Wiederbelebung des Zephyr-Ports (XIAO **nRF52840**, non-Sense, auf der Herz-PCB) als
 zweite Schale um den portablen `heart_core.c`. Der C6/ESP-IDF-Build (`firmware-c6/`)
 bleibt das laufende Produktiv-System; dies hier ist der Port-Versuch.
