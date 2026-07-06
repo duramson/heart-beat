@@ -1,78 +1,139 @@
 # Heart.beat();
 
-Ein Festival-Wearable: ein **34-LED Pixel-Herz**, das im **echten Puls-Rhythmus**
-des Trägers leuchtet. Die Herzfrequenz kommt per BLE von einem Brustgurt
-(Standard Heart Rate Service), die Animation läuft auf einem Seeed XIAO ESP32-C6.
+**A festival wearable: a 34-LED pixel heart that beats in your real pulse.**
 
-> Status: **funktioniert** auf XIAO ESP32-C6 (ESP-IDF / NimBLE). Aktive Firmware:
-> [`firmware-c6/`](firmware-c6/). Die ursprüngliche nRF52840/Zephyr-Variante im
-> Repo-Root ist Legacy (siehe unten).
+Heart rate arrives over BLE from any standard heart-rate chest strap
+(Polar H10, CooSpo, Magene, …). A custom 100×100 mm PCB with 34 SK6812 LEDs,
+worn under a light t-shirt, renders each heartbeat as a soft *lub-dub* —
+or as one of 10 effect modes, from subtle to full festival mode.
+
+<!-- TODO: hero shot — this is the money shot, add it!
+<p align="center">
+  <img src="docs/img/heart-demo.gif" width="420" alt="Heart.beat pulsing in sync with a heart-rate strap"/>
+</p>
+-->
+
+> **Status:** working on the Seeed XIAO ESP32-C6 (ESP-IDF / NimBLE) —
+> [`firmware-c6/`](firmware-c6/) is the active firmware. A second port to the
+> XIAO nRF52840 Sense (Zephyr) is in progress in [`firmware-nrf/`](firmware-nrf/).
+
+## How it works
+
+```
+[chest strap]  --BLE HRS-->  [XIAO ESP32-C6]  --SK6812/RMT-->  [34-LED pixel heart]
+ Polar H10 etc.               NimBLE central                     custom PCB, 5 V
+```
+
+The firmware is a BLE **central**: it scans for the standard Heart Rate Service
+(0x180D), connects, subscribes to notifications, and uses the **RR intervals**
+(1/1024 s resolution) for beat-accurate timing — not just the averaged BPM.
+A free-running pulse engine keeps phase continuity and picks up the newest beat
+period at each beat boundary, so the animation never stutters when data arrives.
+
+The beat envelope is an alpha function, `x·e^(1−x)` — a fast attack with a
+natural decay, plus an optional second bump for the classic *lub-dub*.
 
 ## Features
 
-- **Echter Puls als Takt** — BLE-Central abonniert den Heart Rate Service (0x180D),
-  nutzt die RR-Intervalle für beat-genaues Timing.
-- **15 Effekt-Modi** — von dezent (einzelner Schlag, Lub-dub) über thematisch
-  (Ring, Outline, Zelda-Halbherz) bis psychedelisch (Rainbow, Plasma, Spin,
-  konzentrische Ringe, Techno-Strobe). Jeder pulst in der Helligkeit mit dem Herz.
-- **Auto-Cycle** zum Durchprobieren (alle 30 s), später per Web-Portal wählbar
-  (siehe [`firmware-c6/WEBINTERFACE_PLAN.md`](firmware-c6/WEBINTERFACE_PLAN.md)).
-- **Beliebiger BLE-Pulsgurt** — Standard-HRS, kein Polar-Zwang. Günstige Gurte
-  (CooSpo/Magene o. ä.) funktionieren → ideal als „Herz + Gurt"-Set.
-- Gamma-Korrektur, Helligkeits-Cap, radialer Gradient ab Herzmitte.
+- **Your real pulse as the clock** — RR-interval-accurate beat timing from any
+  standard BLE HRS strap (no vendor lock-in).
+- **10 effect modes** — single beat, lub-dub, ripple, fill, ring, rainbow,
+  plasma, concentric rings, "freaky" acid ripple, techno strobe. All pulse in
+  brightness with the heart. Modes live in a single X-macro registry — adding
+  one is a render function plus one line.
+- **Connection-status choreography** — animated green check on connect, red X
+  on disconnect, yellow searching spinner, and a calm red "breathing" idle so
+  the heart looks alive even without a strap.
+- **Web portal (opt-in)** — WiFi SoftAP with a phone-friendly mode picker
+  (WiFi/BLE coexistence is the tricky part — see notes below).
+- Gamma correction, brightness cap as a current safety net, radial gradient
+  from the heart's center.
 
 ## Hardware
 
-| Teil | Wahl |
+| Part | Choice |
 |---|---|
 | MCU | Seeed XIAO ESP32-C6 (BLE + WiFi) |
-| LEDs | 34× SK6812 (WS2812-Protokoll, GRB), Pixel-Herz, 12 mm Pitch |
-| Datenpin | D0 = GPIO0 → 330 Ω → AHCT1G125 Level-Shifter (3,3 V→5 V) → DIN |
-| Versorgung | 5 V (USB-C-Powerbank) |
-| Platine | 100×100 mm, Magnet-Montage |
+| LEDs | 34× SK6812 5050 (WS2812 protocol, **GRB**), 12 mm pitch pixel heart |
+| Level shifter | SN74AHCT1G125 (3.3 V → 5 V), OE# tied to GND |
+| Data path | D0 = GPIO0 → 330 Ω → AHCT1G125 → first DIN |
+| Power | 5 V from a USB-C power bank; 100 nF per 4 LEDs + bulk MLCC |
+| Board | Custom 100×100 mm PCB, magnet mount, copper keepout under the antenna |
 
-## Build & Flash
+<!-- TODO: add hardware/ with schematic PDF, board sources, BOM and gerbers -->
+
+The LED chain is a **progressive left-to-right scan per row** (each row restarts
+at the left — not a snake). The geometry tables in
+[`heart_core.c`](firmware-c6/main/heart_core.c) are the single source of truth.
+
+## Firmware architecture
+
+The code is split into a **portable, framework-free core** and thin
+**platform shells** — the reason the visuals are pixel-identical across MCUs:
+
+```
+firmware-c6/main/
+  heart_core.c/.h   portable core: pulse engine, all render_* effects, mode
+                    registry (X-macro), geometry, gamma/HSV, status renders.
+                    Only <math.h> — no ESP-IDF, no RTOS, no logging.
+                    One entry point: heart_tick(input) -> rgb framebuffer
+  effects.c         ESP-IDF shell: SK6812 via RMT (led_strip), display task
+  ble_hrs.c         NimBLE central: scan -> connect -> GATT discovery -> notify
+  web_portal.c      optional SoftAP + HTTP mode picker
+  shared_state.c    volatile BLE -> display bridge
+  main.c            wiring only
+
+firmware-nrf/       Zephyr shell for the XIAO nRF52840 Sense (work in progress)
+                    — compiles the same heart_core.c verbatim, adds ws2812-SPI
+                    output, Zephyr BLE central and IMU double-tap mode switching
+legacy/             first nRF52840 firmware generation (reference only)
+docs/               engineering notes (incl. the nRF52840 bring-up saga)
+```
+
+Time and connection state flow **into** the core through `heart_input_t`;
+the core renders into an `rgb_t[34]` framebuffer and never touches hardware.
+
+## Build & flash (ESP32-C6)
+
+Requires [ESP-IDF](https://docs.espressif.com/projects/esp-idf/) v5.1+ (tested
+with v5.4):
 
 ```sh
 . ~/esp/esp-idf/export.sh
 cd firmware-c6
-idf.py set-target esp32c6      # nur beim ersten Mal
+idf.py set-target esp32c6          # first time only
 idf.py -p /dev/cu.usbmodemXXXX flash monitor
 ```
 
-Der C6 flasht direkt über USB-Serial-JTAG (kein UF2, kein Bootloader-Button).
-`idf.py monitor` zeigt das saubere Log (`HR … bpm`).
+The C6 flashes over USB-Serial-JTAG — no boot button, no UF2. `idf.py monitor`
+shows the log (`HR … bpm`).
 
-## Architektur
+**Note:** by default the firmware locks onto one specific strap MAC
+(`LOCK_TO_MAC` in [`ble_hrs.c`](firmware-c6/main/ble_hrs.c)) so it doesn't grab
+strangers' straps at a festival. Set it to `0` to connect to the first HRS
+device found, or put your own strap's MAC there.
 
-Zwei entkoppelte Hälften über `volatile`-Zustand verbunden:
+### nRF52840 port
 
-1. **BLE-Central (NimBLE)** — Scan auf HRS → Connect → sequentielle GATT-Discovery
-   (Service → Characteristic → CCCD) → Subscribe. RR-Intervall (1/1024 s) wird zur
-   Schlagperiode; Fallback `60000/bpm`.
-2. **Pulse-Engine (FreeRTOS-Task, ~120 fps)** — freilaufende Phase, übernimmt am
-   Schlag-Anfang die neueste Periode; pro Modus eine `render_*`-Funktion treibt den
-   SK6812-Strang via RMT (`espressif/led_strip`). Bei Dropout sanftes Breathing.
+The Zephyr port (upstream Zephyr 4.4.1, board `xiao_ble/nrf52840`) runs the
+shared core on the XIAO nRF52840 Sense; BLE client and IMU tap control are
+work in progress. Flashing UF2 from modern macOS is its own adventure —
+documented in [`docs/NRF_BRINGUP.md`](docs/NRF_BRINGUP.md), including a
+readback-verify script that ended a two-toolchain ghost hunt.
 
-Die Herz-Hüllkurve (`alpha_pulse`/`envelope_p`) und die LED-Geometrie sind die
-visuelle Signatur und bleiben über alle Ausgabestufen identisch.
+## Development notes (hard-won)
 
-## Notizen aus der Entwicklung
+- **WiFi ↔ BLE coexistence (ESP32-C6):** one 2.4 GHz radio for both. With WiFi
+  active alongside BLE, the strap connection suffered constant `0x3e` drops.
+  The web portal is therefore strictly on-demand; the safest configuration
+  keeps WiFi off during normal pulse operation.
+- **NimBLE GATT discovery must be sequential** — one procedure per connection.
+  Start each stage (service → characteristics → descriptors → CCCD write) only
+  from the previous stage's `EDONE`, or discovery silently never completes.
+- **SK6812 is GRB.** If red comes out green, it's this.
+- **Any strap works:** standard HRS, no bonding — a cheap strap plus the heart
+  makes a nice gift set.
 
-- **WiFi/BLE-Coexistence**: Auf dem C6 teilen sich beide eine Antenne. Aktive Coex
-  schnitt BLE Funkzeit weg → ständige `0x3e`-Verbindungsabbrüche zum Gurt. Fix:
-  Coex aus, BLE bekommt das Funkmodul allein. → Web-Portal daher als getrennter
-  „Config-Mode" geplant (WiFi und BLE nie gleichzeitig).
-- **GATT-Discovery**: NimBLE erlaubt nur **eine** Prozedur pro Verbindung — jede
-  Stufe erst im `EDONE` der vorherigen starten, sonst kein Abschluss.
-- **LED-Layout**: progressiver L→R-Scan pro Reihe (keine Snake).
+## License
 
-## Repo-Layout
-
-```
-firmware-c6/        ← aktive Firmware (ESP-IDF / NimBLE)
-  main/heartbeat.c
-  WEBINTERFACE_PLAN.md
-main.c, src/, *.conf, *.overlay   ← Legacy nRF52840/Zephyr (Referenz)
-HEARTBEAT_CONTEXT.md              ← Hardware-Kontext (Achtung: Snake-Tabelle veraltet)
-```
+[MIT](LICENSE)
