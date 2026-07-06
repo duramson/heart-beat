@@ -11,7 +11,9 @@
  *   3x Blinken beim Start     = main() erreicht, Kern-Init ok
  *   schnelles Dauerflackern   = LED-Strang nicht bereit (SPI/Overlay)
  *   ruhiger ~2 Hz-Takt        = Hauptschleife laeuft (Herz sollte leuchten)
- *   gar kein Blinken          = Crash vor main() (siehe NRF_BRINGUP.md: FPU!)
+ *   gar kein Blinken          = App bootet nicht (siehe NRF_BRINGUP.md --
+ *                               erst pruefen, ob das Image WIRKLICH im Flash
+ *                               liegt: scripts/readback-verify.sh!)
  *
  * BLE (HRS-Client) kommt als naechster Schritt.
  */
@@ -20,6 +22,11 @@
 #include <zephyr/drivers/gpio.h>
 
 #include "heart_core.h"
+#include "shared_state.h"
+#include "ble_hrs.h"
+#include "imu_tap.h"
+
+#define DATA_TIMEOUT_MS 3000   /* danach gelten HR-Daten als "weg" (wie C6) */
 
 /* --- Bring-up-Diagnose (nur mit -DHEART_DIAG) ---
  * Statt Zephyrs stillem Halt blinkt ein eigener Fatal-Handler den Absturz auf
@@ -27,10 +34,49 @@
  * STAGE(n) markiert fortlaufend, wie weit der Boot gekommen ist. */
 #ifdef HEART_DIAG
 #include <zephyr/fatal.h>
+#include <zephyr/init.h>
 static volatile uint32_t g_diag_stage;
 #define STAGE(n) do { g_diag_stage = (n); } while (0)
+
+/* Fruehestmoeglicher Boot-Marker: SYS_INIT(EARLY) laeuft direkt nach dem
+ * C-Runtime-Init (bss/data/FPU), VOR allen Treibern und dem Kernel. Rohe
+ * P0-Register (kein GPIO-Treiber), Busy-Spin statt Timer (laeuft noch nicht).
+ * 4 sehr kurze Flicker auf led0 = P0.26 (active low) = "prep_c ueberlebt". */
+#define DIAG_P0_OUTSET (*(volatile uint32_t *)0x50000508UL)
+#define DIAG_P0_OUTCLR (*(volatile uint32_t *)0x5000050CUL)
+#define DIAG_P0_DIRSET (*(volatile uint32_t *)0x50000518UL)
+#define DIAG_LED_BIT   (1u << 26)
+
+static void diag_spin(volatile uint32_t n)
+{
+	while (n--) {
+		__asm__ volatile ("");
+	}
+}
+
+static int diag_early_marker(void)
+{
+	DIAG_P0_DIRSET = DIAG_LED_BIT;
+	for (int i = 0; i < 4; i++) {
+		DIAG_P0_OUTCLR = DIAG_LED_BIT;   /* an  */
+		diag_spin(600000);
+		DIAG_P0_OUTSET = DIAG_LED_BIT;   /* aus */
+		diag_spin(600000);
+	}
+	return 0;
+}
+SYS_INIT(diag_early_marker, EARLY, 0);
 #else
 #define STAGE(n) do { } while (0)
+#endif
+
+/* HEART_LINK_ONLY: heart_core wird gelinkt (Symbole referenziert), aber NIE
+ * aufgerufen -- trennt Link-Effekt (Image-Groesse/Layout) von Laufzeit-Effekt.
+ * Build: west build ... -- -DCMAKE_C_FLAGS=-DHEART_LINK_ONLY */
+#ifdef HEART_LINK_ONLY
+__attribute__((used)) static void *volatile g_keep_core[] = {
+	(void *)&heart_init, (void *)&heart_tick,
+};
 #endif
 
 /* 0 = nur Kern (kein ws2812-Treiber). 1 = volle Optik auf den LED-Strang.
@@ -112,6 +158,19 @@ int main(void)
 	blink_n(3, 120, 120);   /* "main() laeuft" */
 	STAGE(2);               /* nach 3x blink */
 
+#ifdef HEART_LINK_ONLY
+	/* heart_core ist im Image, wird aber nie angefasst: nur 2-Hz-Puls auf
+	 * der Status-LED. Lebt die LED -> Link-Effekt entkraeftet.
+	 * (volatile-Read verhindert, dass --gc-sections den Kern doch entfernt) */
+	while (1) {
+		if (g_keep_core[0] == (void *)main) {
+			break;   /* nie wahr */
+		}
+		gpio_pin_toggle_dt(&status_led);
+		k_msleep(250);
+	}
+#endif
+
 #if USE_STRIP
 	if (!device_is_ready(strip)) {
 		/* LED-Strang nicht bereit -> schnelles Dauerflackern als Fehlersignal. */
@@ -125,6 +184,17 @@ int main(void)
 	heart_init((uint32_t)k_uptime_get() | 1u);
 	STAGE(4);   /* nach heart_init */
 
+	/* BLE-Central starten (scannt nach dem H10, schreibt shared_state).
+	 * Fehler = 5x schnelles Blinken, dann weiter ohne BLE (Default-Optik). */
+	if (ble_central_start() != 0) {
+		blink_n(5, 60, 60);
+	}
+
+	/* Double-Tap (nur Sense): Fehler = 2x langes Blinken, weiter ohne Tap. */
+	if (imu_tap_init() != 0) {
+		blink_n(2, 500, 250);
+	}
+
 	int64_t last = k_uptime_get();
 	int64_t last_blink = last;
 
@@ -133,11 +203,12 @@ int main(void)
 		heart_input_t in = {
 			.now_ms            = now,
 			.dt_ms             = (float)(now - last),
-			.have_link         = false,   /* noch kein BLE -> Default-Optik */
-			.data              = false,
-			.target_period_ms  = 1000,
-			.t_connected_ms    = 0,
-			.t_disconnected_ms = 0,
+			.have_link         = have_link,
+			.data              = have_link &&
+					     ((now - last_data_ms) < DATA_TIMEOUT_MS),
+			.target_period_ms  = target_period_ms,
+			.t_connected_ms    = t_connected_ms,
+			.t_disconnected_ms = t_disconnected_ms,
 		};
 		last = now;
 
@@ -160,8 +231,11 @@ int main(void)
 
 		STAGE(7);   /* Schleife laeuft stabil */
 
-		/* Status-LED ~2x/s toggeln -- beweist, dass die Schleife laeuft. */
-		if (now - last_blink >= 250) {
+		/* Status-LED: kurzes Flackern als Double-Tap-Quittung, sonst
+		 * ruhiger ~2-Hz-Takt -- beweist, dass die Schleife laeuft. */
+		if (now < tap_feedback_until_ms) {
+			gpio_pin_toggle_dt(&status_led);
+		} else if (now - last_blink >= 250) {
 			last_blink = now;
 			gpio_pin_toggle_dt(&status_led);
 		}

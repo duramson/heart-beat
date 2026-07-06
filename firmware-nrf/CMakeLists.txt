@@ -8,6 +8,9 @@ set(CORE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../firmware-c6/main)
 
 target_sources(app PRIVATE
     src/main.c
+    src/shared_state.c
+    src/ble_hrs.c
+    src/imu_tap.c
     ${CORE_DIR}/heart_core.c
 )
 target_include_directories(app PRIVATE ${CORE_DIR})
