@@ -90,13 +90,16 @@ built yet — the framebuffer seam above is enough for the two existing platform
 - **GATT discovery must be sequential** — NimBLE allows one GATT procedure per connection
   at a time. Start each stage (service → chars → descriptors → write CCCD) only from the
   previous stage's `EDONE`, or discovery never completes.
-- **LED layout is a progressive L→R scan** (each row restarts at the left), NOT a snake.
+- **LED layout is a progressive scan** (every row runs the same way and restarts on the
+  same side), NOT a snake. Physically U1 is top right seen from the LED side (rows run
+  R→L, see `hardware/`); the column axis in the tables is mirrored to match.
   The `cell_col`/`cell_row` tables in `heart_core.c` are authoritative; the snake table in
   `legacy/HEARTBEAT_CONTEXT.md` is wrong.
 - **SK6812 is GRB** (`LED_PIXEL_FORMAT_GRB`). The installed `espressif/led_strip` (2.5.5,
   pinned in `dependencies.lock`) uses `led_pixel_format`, not the newer
   `color_component_format`.
-- Data pin is **D0 = GPIO0** → 330 Ω → AHCT1G125 level-shifter (3.3 V→5 V) → first DIN.
+- Data pin is **D0 = GPIO0** → AHCT1G125 level-shifter (3.3 V→5 V) → 330 Ω → first DIN
+  (order per the netlist in `hardware/`; gerbers, BOM and pick-and-place live there).
   LEDs run on 5 V; keep the brightness cap (`MAX_BRIGHT`) as a current safety net.
 - Standard HRS, no bonding → **any** cheap BLE HR strap works (not Polar-only). Without
   `firmware-c6/main/strap_mac.h` the first strap found wins; that git-ignored file

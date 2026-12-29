@@ -58,7 +58,7 @@ natural decay, plus an optional second bump for the classic *lub-dub*.
 | MCU | Seeed XIAO ESP32-C6 (BLE + WiFi) |
 | LEDs | 34× SK6812 5050 (WS2812 protocol, **GRB**), 12 mm pitch pixel heart |
 | Level shifter | SN74AHCT1G125 (3.3 V → 5 V), OE# tied to GND |
-| Data path | D0 = GPIO0 → 330 Ω → AHCT1G125 → first DIN |
+| Data path | D0 = GPIO0 → AHCT1G125 → 330 Ω → first DIN |
 | Power | 5 V from a USB-C power bank; 100 nF per 4 LEDs + bulk MLCC |
 | Board | Custom 100×100 mm PCB, magnet mount, copper keepout under the antenna |
 
@@ -69,11 +69,13 @@ natural decay, plus an optional second bump for the classic *lub-dub*.
   <em>The bare board (v0.1) — static, and beating in lub-dub mode.</em>
 </p>
 
-> The PCB design files (schematic, layout, BOM, gerbers) are **not published
-> yet** — this repository currently contains the firmware only.
+The manufacturing files — **gerbers, BOM and pick-and-place list** — are in
+[`hardware/`](hardware/), ready to upload to a PCB fab. The schematic and the
+editable EDA project are not included.
 
-The LED chain is a **progressive left-to-right scan per row** (each row restarts
-at the left — not a snake). The geometry tables in
+The LED chain is a **progressive scan** — every row runs in the same direction
+and the next row starts again on the same side (not a snake). Seen from the LED
+side, the first LED is top right. The geometry tables in
 [`heart_core.c`](firmware-c6/main/heart_core.c) are the single source of truth.
 
 ## Firmware architecture

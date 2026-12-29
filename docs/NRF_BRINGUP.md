@@ -180,7 +180,7 @@ ruhiger ~2 Hz-Takt = Schleife läuft (Herz sollte leuchten) · gar nichts = Cras
   sofort (anderer Chip, aber heart_core ist portabel).
 - Adafruit-UF2-Bootloader, **App @ 0x27000** (Zephyrs `xiao_ble` setzt das korrekt; bestätigt).
   „SoftDevice: not found" ist für Zephyr normal (eigener Controller, kein S140).
-- Datenpin **D0 = P0.02** → 330 Ω → AHCT1G125 (3,3→5 V) → erster DIN. SK6812 = GRB.
+- Datenpin **D0 = P0.02** → AHCT1G125 (3,3→5 V) → 330 Ω → erster DIN. SK6812 = GRB.
 
 ## Toolchain (macOS, NCS)
 
