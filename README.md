@@ -69,6 +69,13 @@ natural decay, plus an optional second bump for the classic *lub-dub*.
   <em>The bare board (v0.1) — static, and beating in lub-dub mode.</em>
 </p>
 
+<p align="center">
+  <img src="hardware/heartbeat-v0.1-top.png" width="48%" alt="PCB layout, LED side: 34 SK6812 in the heart pattern, level shifter bottom left"/>
+  <img src="hardware/heartbeat-v0.1-bottom.png" width="48%" alt="PCB layout, back side: XIAO footprint bottom right"/>
+  <br/>
+  <em>Layout: LED side (left) and back side with the XIAO footprint (right).</em>
+</p>
+
 The manufacturing files — **gerbers, BOM and pick-and-place list** — are in
 [`hardware/`](hardware/), ready to upload to a PCB fab. The schematic and the
 editable EDA project are not included.

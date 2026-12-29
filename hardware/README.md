@@ -4,6 +4,14 @@ Manufacturing files for the board shown in the main [README](../README.md):
 a 100 × 100 mm, 2-layer PCB (5 mm corner radius, four M3 mounting holes) with
 34 SK6812 LEDs on the front and the XIAO module on the back.
 
+<p align="center">
+  <img src="heartbeat-v0.1-3d.png" width="70%" alt="3D render of the populated LED side"/>
+</p>
+
+| LED side | Back side |
+|---|---|
+| ![Top layer](heartbeat-v0.1-top.png) | ![Bottom layer](heartbeat-v0.1-bottom.png) |
+
 Exported from **EasyEDA Pro v4.1.148** on 2026-12-29.
 
 ## Files
