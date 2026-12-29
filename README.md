@@ -7,11 +7,11 @@ Heart rate arrives over BLE from any standard heart-rate chest strap
 worn under a light t-shirt, renders each heartbeat as a soft *lub-dub* —
 or as one of 14 effect modes, from subtle to full festival mode.
 
-<!-- TODO: hero shot — this is the money shot, add it!
 <p align="center">
-  <img src="docs/img/heart-demo.gif" width="420" alt="Heart.beat pulsing in sync with a heart-rate strap"/>
+  <img src="docs/img/heart-shirt-ripple.gif" width="420" alt="Heart.beat glowing through a white t-shirt in ripple mode"/>
+  <br/>
+  <em>Ripple mode, seen through a white t-shirt.</em>
 </p>
--->
 
 > **Status:** working on the Seeed XIAO ESP32-C6 (ESP-IDF / NimBLE) —
 > [`firmware-c6/`](firmware-c6/) is the active firmware. A second port to the
@@ -62,7 +62,15 @@ natural decay, plus an optional second bump for the classic *lub-dub*.
 | Power | 5 V from a USB-C power bank; 100 nF per 4 LEDs + bulk MLCC |
 | Board | Custom 100×100 mm PCB, magnet mount, copper keepout under the antenna |
 
-<!-- TODO: add hardware/ with schematic PDF, board sources, BOM and gerbers -->
+<p align="center">
+  <img src="docs/img/pcb-lit.jpg" height="300" alt="The bare Heart.beat PCB with all 34 LEDs lit"/>
+  <img src="docs/img/pcb-lubdub.gif" height="300" alt="The bare PCB pulsing in lub-dub mode"/>
+  <br/>
+  <em>The bare board (v0.1) — static, and beating in lub-dub mode.</em>
+</p>
+
+> The PCB design files (schematic, layout, BOM, gerbers) are **not published
+> yet** — this repository currently contains the firmware only.
 
 The LED chain is a **progressive left-to-right scan per row** (each row restarts
 at the left — not a snake). The geometry tables in

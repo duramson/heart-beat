@@ -11,6 +11,11 @@ firmware-nrf/build*/
 # Lokaler MAC-Lock auf den eigenen Gurt (Vorlage: strap_mac.example.h)
 firmware-c6/main/strap_mac.h
 
+# Roh-Aufnahmen vom Handy: enthalten GPS-Metadaten und den lesbaren
+# Kontakt-QR-Code der Platine -> nur die daraus erzeugten, bereinigten
+# Bilder/GIFs (pcb-*, heart-*) gehoeren ins Repo.
+docs/img/IMG_*
+
 # OS / Editor
 .DS_Store
 *.swp
