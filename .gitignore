@@ -8,6 +8,9 @@ firmware-c6/managed_components/
 build/
 firmware-nrf/build*/
 
+# Lokaler MAC-Lock auf den eigenen Gurt (Vorlage: strap_mac.example.h)
+firmware-c6/main/strap_mac.h
+
 # OS / Editor
 .DS_Store
 *.swp

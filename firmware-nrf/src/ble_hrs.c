@@ -22,11 +22,19 @@
 #include "ble_hrs.h"
 #include "shared_state.h"
 
-/* Fest auf den eigenen H10 verbinden (sonst: erstes HRS-Geraet).
- * MAC aa:bb:cc:dd:ee:ff als little-endian Byte-Array -- wie beim C6, damit
- * das Herz auf dem Festival keine fremden Gurte greift. */
+/* Optional fest auf EINEN Gurt verbinden (sonst: erstes HRS-Geraet), damit
+ * das Herz auf dem Festival keine fremden Gurte greift. Die MAC kommt wie
+ * beim C6 aus firmware-c6/main/strap_mac.h (gitignored; Vorlage:
+ * strap_mac.example.h) -- der Ordner liegt im Include-Pfad. */
+#if __has_include("strap_mac.h")
+#include "strap_mac.h"
+#endif
+#ifdef STRAP_MAC
 #define LOCK_TO_MAC 1
-static const uint8_t target_mac[6] = { 0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa };
+static const uint8_t target_mac[6] = STRAP_MAC;   /* little-endian */
+#else
+#define LOCK_TO_MAC 0
+#endif
 
 static struct bt_conn *default_conn;
 

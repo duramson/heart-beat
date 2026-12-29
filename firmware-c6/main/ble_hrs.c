@@ -31,10 +31,18 @@ static const char *TAG = "ble";
  *        um den richtigen H10 (Name/MAC) zu identifizieren.            */
 #define DEBUG_SCAN_ONLY 0
 
-/* Fest auf den eigenen H10 verbinden (sonst: erstes HRS-Geraet).
- * MAC aa:bb:cc:dd:ee:ff als little-endian Byte-Array.                 */
+/* Optional fest auf EINEN Gurt verbinden (sonst: erstes HRS-Geraet).
+ * Dazu strap_mac.example.h nach strap_mac.h kopieren und die eigene MAC
+ * eintragen -- strap_mac.h ist gitignored, die MAC bleibt lokal.       */
+#if __has_include("strap_mac.h")
+#include "strap_mac.h"
+#endif
+#ifdef STRAP_MAC
 #define LOCK_TO_MAC 1
-static const uint8_t target_mac[6] = { 0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa };
+static const uint8_t target_mac[6] = STRAP_MAC;   /* little-endian */
+#else
+#define LOCK_TO_MAC 0
+#endif
 
 /* Robustere Verbindungsparameter (Supervision-Timeout 4 s) */
 static const struct ble_gap_conn_params conn_params = {
@@ -201,7 +209,8 @@ static void start_scan(void)
 	if (rc != 0) {
 		ESP_LOGE(TAG, "ble_gap_disc rc=%d", rc);
 	} else {
-		ESP_LOGI(TAG, "Scanne nach Polar H10... (Elektroden anfeuchten, Polar-App schliessen)");
+		ESP_LOGI(TAG, "Scanne nach HRS-Gurt (%s)... (Elektroden anfeuchten, Polar-App schliessen)",
+			 LOCK_TO_MAC ? "MAC-Lock aktiv" : "kein MAC-Lock: erster Gurt gewinnt");
 	}
 }
 
@@ -231,7 +240,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
 		if (hrs) {
 #if LOCK_TO_MAC
 			if (memcmp(event->disc.addr.val, target_mac, 6) != 0) {
-				return 0;   /* nicht mein H10 */
+				return 0;   /* nicht mein Gurt */
 			}
 #endif
 			ESP_LOGI(TAG, "Heart-Rate-Geraet gefunden - verbinde");
