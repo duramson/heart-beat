@@ -9,6 +9,16 @@
  *
  * Geruest nach zephyr/samples/bluetooth/central_hr (Discovery-Kette laeuft
  * sequenziell ueber EINE bt_gatt_discover_params-Instanz weiter).
+ *
+ * Teile dieser Datei (Scan-, Connect- und Discovery-Geruest) stammen aus
+ * diesem Zephyr-Sample:
+ *
+ *   Copyright (c) 2015-2016 Intel Corporation
+ *   SPDX-License-Identifier: Apache-2.0
+ *
+ * Gegenueber dem Sample geaendert: optionaler MAC-Lock, eigener HRM-Parser
+ * (RR-Intervalle), Anbindung an shared_state, kein Logging.
+ * Lizenztext: LICENSES/Apache-2.0.txt im Repo-Root.
  */
 #include <string.h>
 

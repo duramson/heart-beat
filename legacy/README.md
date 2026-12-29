@@ -9,6 +9,9 @@ reference and is **not built anymore**.
   pulse engine, SK6812 output in one file). The pulse engine here is an older
   copy; the authoritative implementation lives in
   [`firmware-c6/main/heart_core.c`](../firmware-c6/main/heart_core.c).
+  Its BLE scaffolding (scan filter → GATT discovery manager → HRS client)
+  follows the pattern of the nRF Connect SDK samples by Nordic Semiconductor
+  and only builds against that SDK.
 - `CMakeLists.txt`, `prj.conf`, `app.overlay` — the matching NCS build files.
 - `HEARTBEAT_CONTEXT.md` — original hardware/project handoff notes.
   ⚠️ **Known error:** the LED chain table in there describes a snake layout;
