@@ -190,8 +190,10 @@ int main(void)
 		blink_n(5, 60, 60);
 	}
 
-	/* Double-Tap (nur Sense): Fehler = 2x langes Blinken, weiter ohne Tap. */
-	if (imu_tap_init() != 0) {
+	/* IMU (nur Sense): Double-Tap = naechster Modus, Accel-Polling fuettert
+	 * die IMU-Effekte. Fehler = 2x langes Blinken, weiter ohne IMU. */
+	bool imu_ok = (imu_tap_init() == 0);
+	if (!imu_ok) {
 		blink_n(2, 500, 250);
 	}
 
@@ -200,6 +202,14 @@ int main(void)
 
 	while (1) {
 		int64_t now = k_uptime_get();
+
+		/* Accel fuer Liquid/Sparkle. Achsen-Mapping Board -> Herz
+		 * (+x = rechts, +y = unten): erster Wurf fuer "XIAO flach hinter
+		 * dem Herz, USB-Buchse zeigt nach unten" -- Vorzeichen am fertig
+		 * montierten Anhaenger pruefen und ggf. hier drehen. */
+		float ax = 0.0f, ay = 0.0f, az = 0.0f;
+		bool have_imu = imu_ok && (imu_read_accel(&ax, &ay, &az) == 0);
+
 		heart_input_t in = {
 			.now_ms            = now,
 			.dt_ms             = (float)(now - last),
@@ -209,6 +219,10 @@ int main(void)
 			.target_period_ms  = target_period_ms,
 			.t_connected_ms    = t_connected_ms,
 			.t_disconnected_ms = t_disconnected_ms,
+			.have_imu          = have_imu,
+			.accel_x           = ax,
+			.accel_y           = ay,
+			.accel_z           = az,
 		};
 		last = now;
 

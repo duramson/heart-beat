@@ -65,6 +65,10 @@
 	X(PLASMA,     "Plasma",     render_plasma)     /* Farb-Plasma                  */ \
 	X(CONCENTRIC, "Concentric", render_concentric) /* konzentrische Ringe          */ \
 	X(FREAKY,     "Freaky",     render_freaky)     /* Ripple in freaky Regenbogen  */ \
+	X(COMET,      "Comet",      render_comet)      /* Komet umrundet den Rand      */ \
+	X(FIRE,       "Fire",       render_fire)       /* Kaminfeuer, Schlag facht an  */ \
+	X(LIQUID,     "Liquid",     render_liquid)     /* Blut schwappt zur Schwerkraft (IMU) */ \
+	X(SPARKLE,    "Sparkle",    render_sparkle)    /* Schuetteln laedt Glitzer auf (IMU)  */ \
 	X(STROBE,     "Strobe",     render_strobe)     /* Techno-Strobe                */
 
 typedef enum {
@@ -90,6 +94,10 @@ static const pulse_params_t mode_params[MODE_COUNT] = {
 
 /* Aktiver Modus (per Auto-Cycle / Web / Remote umschaltbar) */
 static volatile pulse_mode_t pulse_mode = MODE_SINGLE;
+
+/* Sobald jemand manuell waehlt (Doppel-Tap, Web-Portal), ist der Auto-Cycle
+ * aus -- sonst wuerde er die Wahl nach AUTOCYCLE_MS wieder ueberschreiben. */
+static volatile bool mode_locked = false;
 
 /* Aktueller Framebuffer waehrend heart_tick -- set_rgb schreibt hier hinein. */
 static rgb_t *g_out;
@@ -272,6 +280,9 @@ typedef struct {
 	float   period;     /* Laenge des aktuellen Schlags (ms)        */
 	int64_t now;        /* now_ms dieses Frames                     */
 	bool    new_beat;   /* true im ersten Frame eines neuen Schlags */
+	float   down_x;     /* Schwerkraft in der Herz-Ebene, normiert  */
+	float   down_y;     /*   (Default ohne IMU: (0,1) = nach unten) */
+	float   motion;     /* Shake-Energie 0..1, geglaettet           */
 } render_ctx_t;
 typedef void (*render_fn_t)(const render_ctx_t *c);
 
@@ -408,6 +419,121 @@ static void render_strobe(const render_ctx_t *c)
 	}
 }
 
+/* COMET: ein Komet umrundet den Herz-Rand genau einmal pro Schlag, mit
+ * Schweif hinter sich; jede Runde bekommt eine neue Farbe. Der Innenraum
+ * glueht schwach im Takt mit. Start/Ziel ist die Herz-Spitze unten. */
+static void render_comet(const render_ctx_t *c)
+{
+	static float hue = 20.0f;
+	if (c->new_beat) {
+		hue = (float)(fx_rand() % 360);
+	}
+	float f = (c->period > 0.0f) ? c->phase / c->period : 0.0f;
+	float theta = 0.5f * PI_F + f * TWO_PI_F;   /* +y = unten = Spitze */
+	float e = beat_env(c->phase);
+	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
+		if (px_rim[i]) {
+			float behind = fmodf(theta - px_angle[i], TWO_PI_F);
+			if (behind < 0.0f) {
+				behind += TWO_PI_F;
+			}
+			set_hsv(i, hue, 1.0f, expf(-behind / 0.55f));
+		} else {
+			set_rgb(i, e * 0.12f, e * 0.12f * WARM_TINT, 0.0f);
+		}
+	}
+}
+
+/* FIRE: Kaminfeuer -- unten (Herz-Spitze) heiss und gelb, nach oben zuengeln
+ * dunkelrote Flammen. Pro Pixel traeges Flacker-Rauschen, der Herzschlag
+ * facht das ganze Feuer an. */
+static void render_fire(const render_ctx_t *c)
+{
+	static float flick[STRIP_NUM_PIXELS];
+	float flare = 0.55f + 0.45f * beat_env(c->phase);
+	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
+		float noise = (float)(fx_rand() & 0x3FF) / 1023.0f;
+		flick[i] += (noise - flick[i]) * 0.18f;
+		float base = 0.15f + 0.85f * (float)cell_row[i] / g_maxrow;
+		float heat = base * (0.45f + 0.75f * flick[i]) * flare;
+		if (heat > 1.0f) {
+			heat = 1.0f;
+		}
+		set_hsv(i, heat * 38.0f, 1.0f, heat);   /* dunkles Rot -> Gelb */
+	}
+}
+
+/* LIQUID (IMU): das Herz ist ein Gefaess voll Blut -- die Oberflaeche steht
+ * immer senkrecht zur ECHTEN Schwerkraft (Neigen schwappt die Fuellung zur
+ * Seite), jeder Schlag pumpt den Pegel hoch, Schuetteln wirft Wellen auf.
+ * Ohne IMU haengt die Fluessigkeit schlicht nach unten. */
+static void render_liquid(const render_ctx_t *c)
+{
+	/* Projektion jedes Pixels auf die Schwerkraft: grosse Werte = "tief" */
+	float proj[STRIP_NUM_PIXELS], pmin = 1e9f, pmax = -1e9f;
+	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
+		proj[i] = ((float)cell_col[i] - CENTER_COL) * c->down_x
+		        + ((float)cell_row[i] - CENTER_ROW) * c->down_y;
+		if (proj[i] < pmin) pmin = proj[i];
+		if (proj[i] > pmax) pmax = proj[i];
+	}
+	float fill  = 0.42f + 0.30f * beat_env(c->phase);   /* Schlag hebt den Pegel */
+	float level = pmax - fill * (pmax - pmin);
+	float t = (float)c->now * 0.012f;
+	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
+		/* Oberflaechen-Wellen laufen quer zur Schwerkraft, Staerke = Shake */
+		float perp = ((float)cell_col[i] - CENTER_COL) * (-c->down_y)
+		           + ((float)cell_row[i] - CENTER_ROW) * c->down_x;
+		float wave = (0.10f + 0.55f * c->motion) * sinf(perp * 1.9f + t);
+		float d = proj[i] - (level + wave);      /* >0 = unter der Oberflaeche */
+		float body  = 1.0f / (1.0f + expf(-4.5f * d));   /* weiche Kante */
+		float shine = gauss(d, 0.35f);                   /* Glanz am Pegel */
+		set_rgb(i, body + 0.4f * shine,
+		           body * WARM_TINT + 0.5f * shine,
+		           0.55f * shine);
+	}
+}
+
+/* SPARKLE (IMU): Schuetteln laedt das Herz mit Glitzer auf. In Ruhe blitzen
+ * traege goldene Funken im Takt; je wilder die Bewegung, desto dichter der
+ * Funkenregen und desto weiter kippt die Farbe ins volle Farbrad. */
+#define SPARK_MAX 14
+static void render_sparkle(const render_ctx_t *c)
+{
+	static struct { float life; float hue; uint8_t px; } spark[SPARK_MAX];
+
+	float rate = 0.02f + 0.55f * c->motion;   /* Spawn-Chance pro Slot+Frame */
+	int burst = c->new_beat ? 2 : 0;          /* jeder Schlag zuendet 2 extra */
+	for (int s = 0; s < SPARK_MAX; s++) {
+		if (spark[s].life > 0.0f) {
+			spark[s].life -= 0.030f;   /* ~280 ms bei 8-ms-Frames */
+			continue;
+		}
+		bool spawn = (burst > 0) ||
+			     ((fx_rand() & 0x3FF) < (uint32_t)(rate * 1024.0f));
+		if (burst > 0) {
+			burst--;
+		}
+		if (!spawn) {
+			continue;
+		}
+		spark[s].px   = (uint8_t)(fx_rand() % STRIP_NUM_PIXELS);
+		spark[s].life = 1.0f;
+		spark[s].hue  = 45.0f + c->motion * (float)(fx_rand() % 320);
+	}
+
+	float bg = 0.10f * beat_env(c->phase);    /* Untergrund: dunkles Pochen */
+	for (int i = 0; i < STRIP_NUM_PIXELS; i++) {
+		set_rgb(i, bg * px_falloff[i], 0.0f, 0.0f);
+	}
+	for (int s = 0; s < SPARK_MAX; s++) {
+		if (spark[s].life > 0.0f) {
+			set_hsv(spark[s].px, spark[s].hue, 0.85f,
+				spark[s].life * spark[s].life);
+		}
+	}
+}
+
 /* ---------- Modus-Tabelle: Name (fuers Web-Portal) + Render-Funktion ----------
  * Wird aus MODE_LIST erzeugt (siehe oben) -- Index = pulse_mode_t. Das
  * Web-Portal baut die Liste aus modes[].name + MODE_COUNT auf.             */
@@ -516,11 +642,42 @@ int heart_tick(const heart_input_t *in, rgb_t out[HEART_NUM_PIXELS])
 	int frame_ms = FRAME_MS;
 
 #if AUTOCYCLE
-	if (now - last_cycle >= AUTOCYCLE_MS) {
+	if (!mode_locked && now - last_cycle >= AUTOCYCLE_MS) {
 		last_cycle = now;
 		pulse_mode = (pulse_mode + 1) % MODE_COUNT;
 	}
 #endif
+
+	/* ---- IMU aufbereiten: Schwerkraft (Tiefpass) + Shake-Energie ----
+	 * Ohne IMU bleiben die Defaults stehen: Schwerkraft zeigt nach unten,
+	 * motion = 0 -- Liquid/Sparkle laufen dann als ruhige Variante. */
+	static float grav_x = 0.0f, grav_y = 1.0f;   /* Herz-Ebene, +y = unten */
+	static float motion = 0.0f;
+	if (in->have_imu) {
+		static float fx = 0.0f, fy = 1.0f, fz = 0.0f;
+		float k = 1.0f - expf(-in->dt_ms / 250.0f);   /* ~250-ms-Tiefpass */
+		fx += (in->accel_x - fx) * k;
+		fy += (in->accel_y - fy) * k;
+		fz += (in->accel_z - fz) * k;
+		/* Ruck = Abstand zum geglaetteten Vektor -> Shake-Energie (0..1),
+		 * springt sofort hoch und klingt ueber ~600 ms wieder ab. */
+		float jx = in->accel_x - fx, jy = in->accel_y - fy, jz = in->accel_z - fz;
+		float jerk = 1.2f * sqrtf(jx * jx + jy * jy + jz * jz);   /* in g */
+		if (jerk > 1.0f) {
+			jerk = 1.0f;
+		}
+		motion *= expf(-in->dt_ms / 600.0f);
+		if (jerk > motion) {
+			motion = jerk;
+		}
+		/* Schwerkraft in die Herz-Ebene projizieren; steht das Herz fast
+		 * flach (Anteil zu klein), die letzte Richtung behalten. */
+		float mag = sqrtf(fx * fx + fy * fy);
+		if (mag > 0.15f) {
+			grav_x = fx / mag;
+			grav_y = fy / mag;
+		}
+	}
 
 	/* Schlag-Phase laeuft mit, solange Daten kommen (Timing bleibt kohaerent) */
 	bool new_beat = false;
@@ -546,6 +703,9 @@ int heart_tick(const heart_input_t *in, rgb_t out[HEART_NUM_PIXELS])
 			.period   = period,
 			.now      = now,
 			.new_beat = new_beat,
+			.down_x   = grav_x,
+			.down_y   = grav_y,
+			.motion   = motion,
 		};
 		modes[pulse_mode].render(&ctx);
 	} else {
@@ -580,7 +740,8 @@ const char *heart_mode_name(int mode)
 void heart_set_mode(int mode)
 {
 	if (mode >= 0 && mode < MODE_COUNT) {
-		pulse_mode = (pulse_mode_t)mode;
+		pulse_mode  = (pulse_mode_t)mode;
+		mode_locked = true;   /* manuelle Wahl gewinnt: Auto-Cycle ab jetzt aus */
 	}
 }
 

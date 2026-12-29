@@ -30,6 +30,16 @@ typedef struct {
 	uint16_t target_period_ms;   /* aktuelle Schlag-Periode              */
 	int64_t  t_connected_ms;     /* Zeitpunkt erfolgreiches Subscribe    */
 	int64_t  t_disconnected_ms;  /* Zeitpunkt Verbindungsverlust         */
+
+	/* IMU (nur Sense-Port). Achsen in HERZ-Koordinaten: +x = rechts,
+	 * +y = unten (Reihen wachsen nach unten), +z = aus der Herz-Flaeche
+	 * heraus; Einheit g. Ohne IMU (C6): have_imu = false lassen -- die
+	 * IMU-Modi laufen dann mit neutralen Defaults weiter (Schwerkraft
+	 * haengt nach unten, keine Shake-Energie). */
+	bool     have_imu;
+	float    accel_x;
+	float    accel_y;
+	float    accel_z;
 } heart_input_t;
 
 /* Einmal vor dem ersten Tick: Geometrie vorrechnen + PRNG seeden

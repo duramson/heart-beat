@@ -27,6 +27,12 @@ int imu_tap_init(void)
 	return -ENOTSUP;
 }
 
+int imu_read_accel(float *ax, float *ay, float *az)
+{
+	(void)ax; (void)ay; (void)az;
+	return -ENOTSUP;
+}
+
 #else
 
 #include <zephyr/drivers/i2c.h>
@@ -39,6 +45,7 @@ int imu_tap_init(void)
 #define REG_WHO_AM_I     0x0F
 #define WHO_AM_I_VAL     0x6A
 #define REG_CTRL1_XL     0x10
+#define REG_OUTX_L_XL    0x28
 #define REG_TAP_CFG      0x58
 #define REG_TAP_THS_6D   0x59
 #define REG_INT_DUR2     0x5A
@@ -53,6 +60,27 @@ static const struct gpio_dt_spec imu_irq = GPIO_DT_SPEC_GET(DT_NODELABEL(lsm6ds3
 
 static struct gpio_callback irq_cb;
 static int64_t last_tap_ms = -1;
+static bool    imu_ready;   /* true nach erfolgreichem imu_tap_init */
+
+/* +-2-g-Bereich (CTRL1_XL oben): 0,061 mg/LSB laut ST-Datenblatt */
+#define ACCEL_LSB_G  0.000061f
+
+int imu_read_accel(float *ax, float *ay, float *az)
+{
+	uint8_t raw[6];
+
+	if (!imu_ready) {
+		return -ENODEV;
+	}
+	int err = i2c_burst_read_dt(&imu, REG_OUTX_L_XL, raw, sizeof(raw));
+	if (err) {
+		return err;
+	}
+	*ax = (float)(int16_t)((raw[1] << 8) | raw[0]) * ACCEL_LSB_G;
+	*ay = (float)(int16_t)((raw[3] << 8) | raw[2]) * ACCEL_LSB_G;
+	*az = (float)(int16_t)((raw[5] << 8) | raw[4]) * ACCEL_LSB_G;
+	return 0;
+}
 
 /* Tap-Aktion laeuft im Workqueue-Kontext (I2C/Modus-Wechsel nicht im ISR). */
 static void tap_work_fn(struct k_work *work)
@@ -120,7 +148,12 @@ int imu_tap_init(void)
 		return err;
 	}
 	gpio_init_callback(&irq_cb, on_int1, BIT(imu_irq.pin));
-	return gpio_add_callback(imu_irq.port, &irq_cb);
+	err = gpio_add_callback(imu_irq.port, &irq_cb);
+	if (err) {
+		return err;
+	}
+	imu_ready = true;   /* ab jetzt darf imu_read_accel pollen */
+	return 0;
 }
 
 #endif /* DT_NODE_EXISTS(lsm6ds3tr_c) */

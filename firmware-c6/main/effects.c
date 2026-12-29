@@ -91,6 +91,7 @@ void display_task(void *arg)
 			.target_period_ms = target_period_ms,
 			.t_connected_ms   = t_connected_ms,
 			.t_disconnected_ms = t_disconnected_ms,
+			.have_imu         = false,   /* kein IMU auf dem C6-Board */
 		};
 		last = now;
 

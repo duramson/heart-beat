@@ -40,8 +40,12 @@ idf.py -p /dev/cu.usbmodemXXXX flash monitor
   tables, color/gamma/HSV helpers, status renders (check/X/spinner/breathe), and a
   portable xorshift PRNG. Includes only `<math.h>`/`<stdint.h>`. It renders into an
   `rgb_t` framebuffer via one entry point: `heart_tick(const heart_input_t*, rgb_t[])`.
-  Time and connection status come **in** through `heart_input_t`; nothing platform-specific
-  is called. This is what lets ESP-IDF and (future) Zephyr share identical visuals.
+  Time, connection status and sensors (IMU accel in heart coordinates + `have_imu`) come
+  **in** through `heart_input_t`; nothing platform-specific is called. This is what lets
+  ESP-IDF and Zephyr share identical visuals. The C6 has no IMU and leaves
+  `have_imu = false` — the IMU modes (Liquid/Sparkle) then run with neutral defaults.
+  A manual mode selection (`heart_set_mode` via double-tap / web portal) permanently
+  disables the test auto-cycle.
 - **`effects.c` — ESP-IDF platform shell.** Owns the SK6812 output (`led_strip`/RMT on
   GPIO0), the FreeRTOS `display_task`, and logging. Each frame: gather `shared_state` +
   `now_ms()` → `heart_tick()` fills the framebuffer → push to the strip. Also the
@@ -70,7 +74,8 @@ it never touches LEDs directly. Keep render math to libm functions present in bo
 
 The Zephyr port in `firmware-nrf/` does exactly this: its `CMakeLists.txt` compiles
 `../firmware-c6/main/heart_core.c` verbatim and adds a Zephyr shell (ws2812-SPI output,
-`src/main.c` render loop, `src/ble_hrs.c` BLE central, `src/imu_tap.c` double-tap).
+`src/main.c` render loop, `src/ble_hrs.c` BLE central, `src/imu_tap.c` double-tap →
+next mode + accel polling for the IMU effects).
 A formal `core/`+`port-*/` directory split / `platform.h` is intentionally **not**
 built yet — the framebuffer seam above is enough for the two existing platforms.
 
