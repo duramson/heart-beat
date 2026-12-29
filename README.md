@@ -5,7 +5,7 @@
 Heart rate arrives over BLE from any standard heart-rate chest strap
 (Polar H10, CooSpo, Magene, …). A custom 100×100 mm PCB with 34 SK6812 LEDs,
 worn under a light t-shirt, renders each heartbeat as a soft *lub-dub* —
-or as one of 10 effect modes, from subtle to full festival mode.
+or as one of 14 effect modes, from subtle to full festival mode.
 
 <!-- TODO: hero shot — this is the money shot, add it!
 <p align="center">
@@ -37,10 +37,12 @@ natural decay, plus an optional second bump for the classic *lub-dub*.
 
 - **Your real pulse as the clock** — RR-interval-accurate beat timing from any
   standard BLE HRS strap (no vendor lock-in).
-- **10 effect modes** — single beat, lub-dub, ripple, fill, ring, rainbow,
-  plasma, concentric rings, "freaky" acid ripple, techno strobe. All pulse in
-  brightness with the heart. Modes live in a single X-macro registry — adding
-  one is a render function plus one line.
+- **14 effect modes** — single beat, lub-dub, ripple, fill, ring, rainbow,
+  plasma, concentric rings, "freaky" acid ripple, comet, fire, techno strobe —
+  plus two motion-driven ones on boards with an IMU: *liquid* (the fill sloshes
+  towards real gravity) and *sparkle* (shaking charges up glitter). All pulse
+  with the heart. Modes live in a single X-macro registry — adding one is a
+  render function plus one line.
 - **Connection-status choreography** — animated green check on connect, red X
   on disconnect, yellow searching spinner, and a calm red "breathing" idle so
   the heart looks alive even without a strap.
@@ -108,16 +110,20 @@ idf.py -p /dev/cu.usbmodemXXXX flash monitor
 The C6 flashes over USB-Serial-JTAG — no boot button, no UF2. `idf.py monitor`
 shows the log (`HR … bpm`).
 
-**Note:** by default the firmware locks onto one specific strap MAC
-(`LOCK_TO_MAC` in [`ble_hrs.c`](firmware-c6/main/ble_hrs.c)) so it doesn't grab
-strangers' straps at a festival. Set it to `0` to connect to the first HRS
-device found, or put your own strap's MAC there.
+**Note:** out of the box the firmware connects to the first HRS strap it
+finds. At a festival that may be a stranger's — to lock it onto your own
+strap, copy
+[`strap_mac.example.h`](firmware-c6/main/strap_mac.example.h) to `strap_mac.h`
+(git-ignored), enter your strap's MAC and do a full rebuild. The same file
+is used by both firmware ports.
 
 ### nRF52840 port
 
 The Zephyr port (upstream Zephyr 4.4.1, board `xiao_ble/nrf52840`) runs the
-shared core on the XIAO nRF52840 Sense; BLE client and IMU tap control are
-work in progress. Flashing UF2 from modern macOS is its own adventure —
+shared core on the XIAO nRF52840 Sense, with its own BLE central, double-tap
+mode switching and the IMU-driven effects; the IMU axis mapping is still
+being tuned on the assembled pendant. Flashing UF2 from modern macOS is its
+own adventure —
 documented in [`docs/NRF_BRINGUP.md`](docs/NRF_BRINGUP.md), including a
 readback-verify script that ended a two-toolchain ghost hunt.
 
@@ -136,4 +142,7 @@ readback-verify script that ended a two-toolchain ghost hunt.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) — with one exception:
+[`firmware-nrf/src/ble_hrs.c`](firmware-nrf/src/ble_hrs.c) contains scaffolding
+derived from the Zephyr `central_hr` sample (© Intel Corporation) and is
+covered by [Apache-2.0](LICENSES/Apache-2.0.txt); see the notice in that file.

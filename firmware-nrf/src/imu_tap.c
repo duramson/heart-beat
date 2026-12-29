@@ -9,7 +9,7 @@
  * direkt ueber ein paar Register konfiguriert (ST AN5130) und liefert einen
  * fertig entprellten Puls auf INT1 -- kein Polling, kein Sensor-Thread.
  * Erster Wurf: alle 3 Achsen aktiv (Schreibtisch-Test); am Koerper spaeter
- * ggf. auf Z-Achse + Schwelle tunen (siehe Memory nrf52840-sense-plan).
+ * ggf. auf Z-Achse + Schwelle tunen.
  *
  * Aktion pro Double-Tap: heart_set_mode(+1) + kurzes Status-LED-Flackern
  * (tap_feedback_until_ms) -- so ist der Tap auch ohne Gurt/Strang sichtbar.

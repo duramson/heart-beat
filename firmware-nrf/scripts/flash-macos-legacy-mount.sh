@@ -1,7 +1,7 @@
 #!/bin/bash
 # Quick-Try: fskit umgehen via altem /sbin/mount_msdos -> natives cp.
-# Aufruf:  sudo bash /tmp/legacy_mount.sh [pfad/zur.uf2]
-UF2="${1:-/tmp/hb_nofpu/firmware-nrf/zephyr/zephyr.uf2}"
+# Aufruf:  sudo bash flash-macos-legacy-mount.sh <pfad/zur.uf2>
+UF2="${1:?Aufruf: flash-macos-legacy-mount.sh <pfad/zur.uf2>}"
 [ -f "$UF2" ] || { echo "UF2 fehlt: $UF2"; exit 1; }
 
 echo "=== /sbin/mount_msdos vorhanden? ==="

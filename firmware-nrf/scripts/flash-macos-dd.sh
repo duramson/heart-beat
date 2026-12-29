@@ -1,10 +1,10 @@
 #!/bin/bash
 # Raw-UF2-Flash, umgeht den kaputten fskit-FAT-Mount.
 # Verifiziert das Ziel-Device strikt, bevor irgendwas geschrieben wird.
-# Aufruf:  sudo bash /tmp/dd_flash.sh [pfad/zur.uf2]
+# Aufruf:  sudo bash flash-macos-dd.sh <pfad/zur.uf2>
 set -e
 
-UF2="${1:-/tmp/blinky_ns/blinky/zephyr/zephyr.uf2}"
+UF2="${1:?Aufruf: flash-macos-dd.sh <pfad/zur.uf2>}"
 [ -f "$UF2" ] || { echo "FEHLER: UF2 nicht gefunden: $UF2"; exit 1; }
 
 # Device anhand des Volume-Namens bestimmen (nicht hartkodiert)

@@ -6,8 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `Heart.beat();` — a festival wearable: a **34-LED pixel heart** (SK6812) that lights in
 the wearer's **real pulse rhythm**. Heart rate arrives over BLE from any standard
-Heart Rate Service strap (Polar H10 etc.). 10 effect modes (single beat, lub-dub,
-ripple, rainbow, plasma, strobe, …) plus connection-status animations.
+Heart Rate Service strap (Polar H10 etc.). 14 effect modes (single beat, lub-dub,
+ripple, rainbow, plasma, comet, fire, strobe, …) plus connection-status animations.
 
 **Active platform: Seeed XIAO ESP32-C6 / ESP-IDF / NimBLE** in [`firmware-c6/`](firmware-c6/).
 The second-generation **nRF52840 Sense/Zephyr port** lives in [`firmware-nrf/`](firmware-nrf/)
@@ -85,8 +85,8 @@ built yet — the framebuffer seam above is enough for the two existing platform
   BLE, the strap link suffered constant `0x3e` drops. Current `sdkconfig.defaults` has
   `CONFIG_ESP_WIFI_ENABLED=y` + `CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y`, but the web
   portal is strictly on-demand (never autostarted), so WiFi stays off during normal
-  pulse operation. Caveat: [fable-findings.md](fable-findings.md) C1 — this contradicts
-  WEBINTERFACE_PLAN.md ("strategy A", coex=n); re-verify strap stability or revert.
+  pulse operation. Caveat: this contradicts WEBINTERFACE_PLAN.md ("strategy A",
+  coex=n); re-verify strap stability or revert.
 - **GATT discovery must be sequential** — NimBLE allows one GATT procedure per connection
   at a time. Start each stage (service → chars → descriptors → write CCCD) only from the
   previous stage's `EDONE`, or discovery never completes.
@@ -98,8 +98,10 @@ built yet — the framebuffer seam above is enough for the two existing platform
   `color_component_format`.
 - Data pin is **D0 = GPIO0** → 330 Ω → AHCT1G125 level-shifter (3.3 V→5 V) → first DIN.
   LEDs run on 5 V; keep the brightness cap (`MAX_BRIGHT`) as a current safety net.
-- Standard HRS, no bonding → **any** cheap BLE HR strap works (not Polar-only). The strap
-  MAC is currently locked in `ble_hrs.c` to avoid grabbing strangers' straps at a festival.
+- Standard HRS, no bonding → **any** cheap BLE HR strap works (not Polar-only). Without
+  `firmware-c6/main/strap_mac.h` the first strap found wins; that git-ignored file
+  (template: `strap_mac.example.h`, shared by both ports) locks onto one MAC to avoid
+  grabbing strangers' straps at a festival. **Never commit a real strap MAC.**
 
 ## Language note
 
